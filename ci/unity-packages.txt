@@ -1,0 +1,4 @@
+com.unity.render-pipelines.universal
+com.unity.inputsystem
+com.unity.textmeshpro
+com.unityaddressables

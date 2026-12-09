@@ -1,0 +1,14 @@
+# Unity
+client/Library/
+client/Temp/
+client/Obj/
+client/Build/
+client/Logs/
+client/UserSettings/
+client/MemoryCaptures/
+client/*.csproj
+client/*.sln
+client/Assets/**/*.meta.orig
+# NuGet
+**/bin/
+**/obj/

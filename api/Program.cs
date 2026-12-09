@@ -1,0 +1,118 @@
+// Social Splat viewer gateway.
+// Run: dotnet run --urls http://0.0.0.0:8080
+// The phone app talks to this; the grid connection itself happens on the phone (see Sl.cs header).
+using System.Text.Json;
+using LibreMetaverse;
+using SplatViewer;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.Configure<SlOptions>(builder.Configuration.GetSection("SecondLife"));
+builder.Services.AddSingleton(sp =>
+{
+    var o = new SlOptions();
+    builder.Configuration.GetSection("SecondLife").Bind(o);
+    return new SlGateway(o);
+});
+builder.Services.AddCors(c => c.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
+
+var app = builder.Build();
+app.UseCors();
+
+static string Device(HttpContext ctx) => ctx.Request.Headers["X-Device"].ToString();
+
+app.MapGet("/health", () => Results.Ok(new
+{
+    ok = true,
+    service = "social-splat-viewer-gateway",
+    viewer = "Splat Viewer (mobile)",
+    note = "Third-party viewer for Second Life. Not provided or supported by Linden Lab.",
+    policy = "Credentials never reach this server: the phone logs in to Second Life directly.",
+}));
+
+// The viewer identity this build reports to the grid. Each release must change it (Policy 1.b, 2.c.ii).
+app.MapGet("/viewer", (SlGateway gw, IConfiguration cfg) => Results.Ok(new
+{
+    channel = cfg["SecondLife:ViewerChannel"] ?? "Social Splat Viewer Gateway",
+    version = cfg["SecondLife:ViewerVersion"] ?? "v1.0.0.0 (splat-viewer)",
+    viewerId = cfg["SecondLife:ViewerId"] ?? "splatviewer-gw-0001",
+    platforms = new[] { "android" },
+    render = "Unity URP Forward+ (mobile), ASTC/ETC2 textures, 3-band LOD rings",
+    login = "token-type/token from /login/ticket; the app sends them to the grid itself",
+}));
+
+// Login handshake, step 1: a token for the grid's own login request.
+app.MapPost("/login/ticket", (HttpContext ctx, SlGateway gw, IConfiguration cfg) =>
+{
+    var device = Device(ctx);
+    if (string.IsNullOrWhiteSpace(device)) return Results.BadRequest(new { error = "X-Device required" });
+    string region = ctx.Request.Query["grid"].ToString();
+    if (string.IsNullOrEmpty(region)) region = "agni";
+    try
+    {
+        var t = gw.IssueTicket(device, region);
+        return Results.Ok(new
+        {
+            token = t.Token,
+            token_type = t.TokenType,
+            expires = t.Expires,
+            login_uri = gw.LoginUriFor(t.TokenType),
+            // The app must send these itself, straight to the grid, with the user's own credentials.
+            next = "POST login_uri with firstname, lastname, passwd, token_type, mac",
+        });
+    }
+    catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+});
+
+// Login handshake, step 2: the app says which avatar the grid put online.
+app.MapPost("/login/open", async (HttpContext ctx, SlGateway gw) =>
+{
+    var device = Device(ctx);
+    if (string.IsNullOrWhiteSpace(device)) return Results.BadRequest(new { error = "X-Device required" });
+    var b = await JsonSerializer.DeserializeAsync<JsonElement>(ctx.Request.Body);
+    string S(string k) => b.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : "";
+    try
+    {
+        var s = gw.Open(device, S("session"), S("grid") is { Length: > 0 } g ? g : "agni", S("login_uri"), S("avatar"), S("avatar_id"), S("message"));
+        return Results.Ok(new { session = s.SessionId, avatar = s.Avatar, grid = s.Region, since = s.Created });
+    }
+    catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
+    catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+});
+
+// Heartbeat: the app reports where the avatar is and that it is still logged in.
+app.MapPost("/session/{id}/beat", async (string id, HttpContext ctx, SlGateway gw) =>
+{
+    var s = gw.Touch(id);
+    if (s == null) return Results.NotFound(new { error = "no such session" });
+    var b = await JsonSerializer.DeserializeAsync<JsonElement>(ctx.Request.Body);
+    if (b.TryGetProperty("region", out var r) && r.ValueKind == JsonValueKind.String) s.RegionName = r.GetString();
+    return Results.Ok(new { ok = true, session = s.SessionId, grid = s.Region, seen = s.LastSeen });
+});
+
+app.MapDelete("/session/{id}", (string id, HttpContext ctx, SlGateway gw) =>
+{
+    gw.Close(Device(ctx), id);
+    return Results.Ok(new { ok = true });
+});
+
+// What the app's viewer identity should look like: the gateway never logs in, so it never forges one.
+app.MapGet("/protocol", () => Results.Ok(new
+{
+    transport = "UDP over HTTPS-capabilities, documented in Linden Lab's viewer source (LibreMetaverse implements it)",
+    identity = new { channel = "per release", id = "unique per version", mac = "the device's own" },
+    rules = new[]
+    {
+        "no password or username leaves the phone",
+        "no IP or MAC masking",
+        "no export that Linden Lab's viewers do not offer",
+        "one unique viewer identifier per release",
+    },
+}));
+
+_ = Task.Run(async () =>
+{
+    var gw = app.Services.GetRequiredService<SlGateway>();
+    while (true) { await Task.Delay(TimeSpan.FromMinutes(5)); gw.Sweep(TimeSpan.FromMinutes(10)); }
+});
+
+app.Run();
