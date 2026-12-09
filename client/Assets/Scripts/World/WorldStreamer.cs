@@ -33,7 +33,7 @@ namespace SplatViewer.World
         public int FullLod;
         public float Radius;
         public Renderer[] Renderers;
-        public LodGroup Lod;                       // optional Unity LOD group for meshes we import
+        public LODGroup Lod;                       // optional Unity LOD group for meshes we import
         public bool IsAvatar;
         public LodRing Ring = LodRing.Culled;
 

@@ -7,9 +7,12 @@
 //
 // Viewer identity (Policy 1.b and 2.c.ii): every release reports a unique viewer identifier and the
 // device's real MAC, never a Linden Lab one. Release.cs is rewritten by the build script.
+//
+// The Second Life protocol side (LibreMetaverse) is wired in through IlSession.cs, which is compiled
+// only when the LibreMetaverseUnity plugin is in the project. This file stays buildable without it so
+// the UI and the gateway work before the protocol library is dropped in.
 using System;
 using System.Threading.Tasks;
-using LibreMetaverse;
 
 namespace SplatViewer.Net
 {
@@ -26,9 +29,9 @@ namespace SplatViewer.Net
 
     public sealed class SlSession : IDisposable
     {
-        public GridClient Client { get; private set; }
+        public IlSession Client { get; private set; }
         public LoginResult Result { get; private set; } = new LoginResult();
-        public bool LoggedIn => Client != null && Client.Network.Connected;
+        public bool LoggedIn => Client != null && Client.Connected;
 
         readonly GatewayClient _gateway;
 
@@ -40,40 +43,30 @@ namespace SplatViewer.Net
             var ticket = await _gateway.Ticket(grid);
             var r = new LoginResult { Grid = grid, LoginServer = ticket.LoginUri };
 
-            var settings = new LoginParams(Environment.MachineName, firstName.Trim(), lastName.Trim(), password)
+            // Everything Second Life is done by IlSession, which only exists when the protocol
+            // plugin is in the project (see IlSession.cs).
+            Client = IlSession.Create();
+            if (Client == null)
             {
-                LoginServer = new Uri(ticket.LoginUri),
-            };
-            settings.LoginOptions.Add("token_type", ticket.TokenType);
-            settings.LoginOptions.Add("token", ticket.Token);
-            // The device's own MAC; never masked or spoofed (Policy 2.c).
-            settings.LoginOptions.Add("mac", DeviceMac());
+                r.Ok = false;
+                r.Message = "This build has no Second Life protocol library. Drop LibreMetaverseUnity.dll " +
+                            "into Assets/Plugins/libremetaverse and rebuild.";
+                Result = r;
+                return r;
+            }
 
-            Client = new GridClient();
-            Client.Settings.VIEWER_NAME = Release.Channel;
-            Client.Settings.VIEWER_VERSION = Release.Version;
-            Client.Settings.USER_AGENT = $"SplatViewer/{Release.Version} ({Release.VersionId})";
-
-            var done = new TaskCompletionSource<bool>();
-            Client.Network.LoginProgress += (_, e) =>
+            Client.Configure(Release.Channel, Release.Version, Release.VersionId);
+            var login = await Client.LoginAsync(ticket, firstName.Trim(), lastName.Trim(), password, DeviceMac(),
+                                                TimeSpan.FromSeconds(45));
+            r.Ok = login.Ok;
+            r.Message = login.Message;
+            if (login.Ok)
             {
-                if (e.Status == LoginStatus.Success) done.TrySetResult(true);
-                else if (e.Status == LoginStatus.Failed || e.Status == LoginStatus.Error) done.TrySetResult(false);
-            };
-            Client.Network.Disconnected += (_, _) => done.TrySetResult(false);
-
-            Client.Network.BeginLogin(settings);
-
-            var finished = await Task.WhenAny(done.Task, Task.Delay(TimeSpan.FromSeconds(45)));
-            var ok = finished == done.Task && done.Task.Result;
-            r.Ok = ok;
-            r.Message = Client.Network.LoginMessage ?? "";
-            if (ok)
-            {
-                r.Avatar = Client.Self.Name ?? (firstName + " " + lastName);
-                r.AvatarId = Client.Self.AgentID.ToString();
-                r.RegionName = Client.Network.CurrentSim?.Name ?? "";
-                try { await _gateway.Open(grid, r.Avatar, r.AvatarId, r.Message); } catch { /* the gateway is a convenience, not the login */ }
+                r.Avatar = login.Avatar;
+                r.AvatarId = login.AvatarId;
+                r.RegionName = login.RegionName;
+                try { await _gateway.Open(grid, r.Avatar, r.AvatarId, r.Message); }
+                catch { /* the gateway is a convenience, not the login */ }
             }
             Result = r;
             return r;
@@ -81,7 +74,7 @@ namespace SplatViewer.Net
 
         public void Logout()
         {
-            try { Client?.Network.Shutdown(); } catch { }
+            try { Client?.Shutdown(); } catch { }
             Client = null;
         }
 

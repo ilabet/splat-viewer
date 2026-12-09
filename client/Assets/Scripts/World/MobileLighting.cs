@@ -39,7 +39,7 @@ namespace SplatViewer.World
                 rp.msaaSampleCount = 2;                     // URP Forward+ with the least cost MSAA
             }
             QualitySettings.shadowCascades = 2;             // 2 cascades: near shadows only
-            QualitySettings.shadowResolution = ShadowResolution.Medium;
+            QualitySettings.shadowResolution = UnityEngine.ShadowResolution.Medium;
             QualitySettings.shadowDistance = ShadowDistance;
             QualitySettings.antiAliasing = 2;
             QualitySettings.pixelLightCount = 4;

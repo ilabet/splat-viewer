@@ -76,3 +76,17 @@ machine that builds it, and signing keys that are yours alone.
 - Only the nearest 8 avatars keep full Bento/BOM detail; crowds past 32 drop to flat detail.
 - One directional sun/moon, 2-cascade shadows to 24 m, flat ambient at night, fog closing at 120 m.
 - Textures come through the proxy at 128/256/512 px by LOD ring (`client/Assets/Scripts/World/TextureProxy.cs`).
+
+## Unity project state (6000.5.1f1)
+
+The project compiles clean in Unity 6.5 (see `client/BUILD-REPORT.md`). Two things differ from the
+first sketch, both forced by the engine version:
+
+- **No Input System package.** Unity 6000.5 removed the `TreeViewItem`/`InstanceID` APIs that every
+  published Input System version still uses, so the package does not compile. Touch is read with
+  `UnityEngine.Input` and uGUI.
+- **LibreMetaverse sits behind a bridge.** The NuGet build targets .NET 8, which Unity's .NET
+  Standard 2.1 profile cannot reference. `Net/IlSession.cs` is the only file that talks to the
+  protocol library, and it compiles a stub when the plugin is absent, so the rest of the viewer
+  builds and runs without it.
+

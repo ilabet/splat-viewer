@@ -96,7 +96,7 @@ namespace SplatViewer.Editor
                 UnityEngine.Rendering.GraphicsDeviceType.Vulkan,
                 UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3,
             });
-            QualitySettings.activeColorSpace = ColorSpace.Linear;
+            PlayerSettings.colorSpace = ColorSpace.Linear;
             EditorUserBuildSettings.buildAppBundle = false;
             Debug.Log("Splat Viewer: Android player configured (IL2CPP/ARM64, Vulkan+GLES3, Linear).");
         }

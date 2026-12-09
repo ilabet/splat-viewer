@@ -12,3 +12,8 @@ client/Assets/**/*.meta.orig
 # NuGet
 **/bin/
 **/obj/
+
+# LibreMetaverse DLLs are published from api/ into the Unity project, not committed:
+#   dotnet publish -c Release -o ../client/Assets/Plugins/libremetaverse
+client/Assets/Plugins/libremetaverse/*.dll
+client/Assets/Plugins/libremetaverse/**/*.dll

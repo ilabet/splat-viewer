@@ -8,7 +8,6 @@
 using System;
 using System.Threading.Tasks;
 using SplatViewer.Net;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -16,13 +15,13 @@ namespace SplatViewer.UI
 {
     public sealed class LoginScreen : MonoBehaviour
     {
-        public TMP_InputField Username;   // "Firstname Lastname"
-        public TMP_InputField Password;
+        public InputField Username;       // "Firstname Lastname"
+        public InputField Password;
         public Toggle TosAccepted;
         public Toggle BetaGrid;
         public Button SignIn;
-        public TMP_Text Status;
-        public TMP_Text About;            // version + disclaimer
+        public Text Status;
+        public Text About;                // version + disclaimer
         public Button PrivacyPolicy;
         public Button AboutViewer;
 
@@ -40,7 +39,7 @@ namespace SplatViewer.UI
             if (SignIn) SignIn.onClick.AddListener(() => _ = Submit());
             if (PrivacyPolicy) PrivacyPolicy.onClick.AddListener(() => Application.OpenURL("https://www.socialsplat.online/privacy"));
             if (AboutViewer) AboutViewer.onClick.AddListener(() => Application.OpenURL("https://www.socialsplat.online/viewer/about"));
-            if (Password) Password.contentType = TMP_InputField.ContentType.Password;
+            if (Password) Password.contentType = InputField.ContentType.Password;
             SetStatus("");
         }
 
