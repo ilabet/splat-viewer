@@ -18,6 +18,8 @@ already finished; this is the phone side.
 | Three control modes, layout editor to JSON, gamepad rebinding hooks | done | `client/Assets/Scripts/Input/ViewerInput.cs` |
 | HUD screen: 540×960 page in the phone, skin texture you can repaint | done | `client/Assets/Scripts/UI/SplatScreen.cs`, `client/Assets/Shaders/HudScreen.shader` |
 | One-click Android APK/AAB build | done | `client/Assets/Scripts/Editor/BuildAndroid.cs`, `ci/run-tests.sh` |
+| Cloud asset proxy: decode, downscale 128/256/512/1024, SPLATTEX container, disk+memory cache, ASTC/ETC2 target | done, tested (`--selftest`) | `api/AssetProxy.cs`, `api/ProxyTests.cs` |
+| Phone end of the proxy: fetch, upload to Texture2D with an upload budget, size by LOD ring | done | `client/Assets/Scripts/World/TextureProxy.cs` |
 | Policy checklist | done | `POLICY.md` |
 
 ## Needs a machine with Unity's Android toolchain
@@ -37,8 +39,9 @@ machine none of that is installed, so the build script is written and waiting fo
    phone-skin material. About a session, needs the Unity editor open.
 2. **Grid → Unity world mapping.** Region objects and avatars become `StreamedObject`s with Unity
    `LODGroup`s; prim meshes tessellated or fetched as mesh assets; terrain from the heightmap.
-3. **Asset proxy.** A second endpoint on `api/` that the phone asks for texture URLs; downscale to
-   256/512 px and transcode to ASTC before delivery. Cuts VRAM up to ~75 %.
+3. **Real ASTC block encoding.** The proxy currently returns RGBA8 in its container and the phone
+   picks the GPU format; a true ASTC block encoder (astcenc) drops VRAM by up to 75 % on top. Needs
+   the astcenc binary on the server.
 4. **Chat, IM, inventory, friends UI.** Standard LibreMetaverse events into the 2D overlay.
 5. **Social Splat wiring.** The HUD screen already wraps the site; next is the one-time ticket from
    `/hud-screen` and the in-app wallet/shop pages using the same endpoints the web HUD uses.

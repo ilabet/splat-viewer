@@ -29,6 +29,11 @@ curl -s localhost:8080/health
 Deploy the same way you deploy the site; point the app's **Gateway URL** at it (default
 `https://viewer.socialsplat.online`).
 
+Texture proxy: `GET /tex?url=<asset URL>&w=256&fmt=astc` returns a `SPTX` payload (RGBA8 today, the
+phone picks ASTC/ETC2); only Second Life hosts are fetched, redirects are followed only within them,
+and results are cached on disk. `GET /tex/formats` lists what it supports, and
+`dotnet run -- --selftest` runs the proxy's tests.
+
 ## Quick start (Android build)
 
 1. Unity 6 (`6000.x`) with **Android Build Support** (SDK, NDK, OpenJDK) and the Android module.
@@ -70,4 +75,4 @@ machine that builds it, and signing keys that are yours alone.
 - LOD rings: 0–32 m full, 32–96 m simplified (256 px), 96–128 m impostor, beyond that unloaded.
 - Only the nearest 8 avatars keep full Bento/BOM detail; crowds past 32 drop to flat detail.
 - One directional sun/moon, 2-cascade shadows to 24 m, flat ambient at night, fog closing at 120 m.
-- Texture downscaling and mesh LODs are meant to come from the cloud proxy described in `PLAN.md`.
+- Textures come through the proxy at 128/256/512 px by LOD ring (`client/Assets/Scripts/World/TextureProxy.cs`).

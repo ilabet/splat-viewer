@@ -5,6 +5,8 @@ using System.Text.Json;
 using LibreMetaverse;
 using SplatViewer;
 
+if (args.Contains("--selftest")) return SplatViewer.ProxyTests.Run();
+
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<SlOptions>(builder.Configuration.GetSection("SecondLife"));
 builder.Services.AddSingleton(sp =>
@@ -12,6 +14,12 @@ builder.Services.AddSingleton(sp =>
     var o = new SlOptions();
     builder.Configuration.GetSection("SecondLife").Bind(o);
     return new SlGateway(o);
+});
+builder.Services.AddSingleton(sp =>
+{
+    var o = new AssetProxyOptions();
+    builder.Configuration.GetSection("Assets").Bind(o);
+    return new AssetProxy(o);
 });
 builder.Services.AddCors(c => c.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 
@@ -109,6 +117,46 @@ app.MapGet("/protocol", () => Results.Ok(new
     },
 }));
 
+// Texture proxy: the phone asks for a size and a GPU format, the server decodes, downscales and
+// returns a SPLATTEX payload. Only Second Life asset hosts are fetched, and only what the simulator
+// already handed a viewer.
+app.MapGet("/tex", async (HttpContext ctx, AssetProxy proxy, string url, int? w, string? fmt) =>
+{
+    int format;
+    if (!TextureFormat.TryParse(fmt ?? "rgba", out format)) return Results.BadRequest(new { error = "fmt must be astc, astc6x6, astc8x8, etc2 or rgba" });
+    if (string.IsNullOrWhiteSpace(url)) return Results.BadRequest(new { error = "url is required" });
+    if (!AssetProxy.HostAllowed(url, ".secondlife.io")) return Results.BadRequest(new { error = "only Second Life asset hosts are proxied" });
+    try
+    {
+        var r = await proxy.Get(url, Math.Clamp(w ?? 512, 64, 1024), format, ctx.RequestAborted);
+        ctx.Response.Headers["X-Splat-Format"] = TextureFormat.Name(r.Format);
+        ctx.Response.Headers["X-Splat-Size"] = $"{r.Width}x{r.Height}";
+        ctx.Response.Headers["X-Splat-Source"] = $"{r.SourceWidth}x{r.SourceHeight} {r.SourceContentType}";
+        ctx.Response.Headers["X-Splat-Cache"] = r.FromCache ? "hit" : "miss";
+        ctx.Response.Headers["X-Splat-Encode-Ms"] = r.EncodeMs.ToString("F1");
+        return Results.Bytes(r.Payload, "application/octet-stream");
+    }
+    catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+    catch (Exception e) { return Results.Problem("texture failed: " + e.Message); }
+});
+
+// What the proxy can do, so the app picks formats instead of guessing.
+app.MapGet("/tex/formats", () => Results.Ok(new
+{
+    container = "SPTX v1",
+    formats = new[] { "astc", "astc6x6", "astc8x8", "etc2", "rgba" },
+    sizes = new[] { 128, 256, 512, 1024 },
+    rule = "downscale only; a smaller source is never upscaled",
+    vram = new
+    {
+        rgba_1024 = "4.0 MB",
+        rgba_2048 = "16.0 MB",
+        astc4x4_1024 = "1.0 MB",
+        astc6x6_512 = "0.24 MB",
+    },
+    hosts = "*.secondlife.io, *.lindenlab.com, *.secondlife.com",
+}));
+
 _ = Task.Run(async () =>
 {
     var gw = app.Services.GetRequiredService<SlGateway>();
@@ -116,3 +164,4 @@ _ = Task.Run(async () =>
 });
 
 app.Run();
+return 0;
