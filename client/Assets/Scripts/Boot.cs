@@ -101,6 +101,15 @@ namespace SplatViewer
             shell.Viewer = cam;
             shell.Lighting = light;
 
+            // The two presets: the same world drawn two ways, chosen in Settings.
+            var preset = Object.FindAnyObjectByType<SplatViewer.World.ViewerPreset>();
+            if (preset == null) preset = new GameObject("Preset").AddComponent<SplatViewer.World.ViewerPreset>();
+            preset.Lighting = light;
+            preset.Cam = cam;
+            preset.Current = SplatViewer.World.ViewerPreset.Load();
+            preset.Apply();
+            shell.Preset = preset;
+
             // Messaging: one centre for unread state, the banner at the top, the dock badge below.
             var center = Object.FindAnyObjectByType<SplatViewer.UI.MessageCenter>();
             if (center == null) center = shell.gameObject.AddComponent<SplatViewer.UI.MessageCenter>();
@@ -113,6 +122,16 @@ namespace SplatViewer
             banner.Session = session;
             banner.Shell = shell;
             banner.Face = shell.Face;
+
+            // The studio: build, create, photo and light, over the world.
+            var studio = Object.FindAnyObjectByType<SplatViewer.UI.AvatarStudio>();
+            if (studio == null) studio = shell.gameObject.AddComponent<SplatViewer.UI.AvatarStudio>();
+            studio.Session = session;
+            studio.Viewer = cam;
+            studio.Shell = shell;
+            studio.Bodies = bodies;
+            studio.Face = shell.Face;
+            shell.Studio = studio;
 
             // The camera rig: the stick walks the avatar and the camera follows it, third-person.
             var rig = cam.GetComponent<ViewerInput>();

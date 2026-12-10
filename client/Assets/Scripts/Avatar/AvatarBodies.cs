@@ -114,17 +114,34 @@ namespace SplatViewer.Avatar
             public readonly Dictionary<UUID, (GameObject go, Vector3 at, Vector3 scale, UnityEngine.Quaternion rot)> Worn = new();
         }
 
+        // The body is drawn with a skin shader: a fake subsurface term so light passes through the
+        // silhouette instead of stopping dead at it, a soft fresnel rim, and a sheen that keeps the
+        // baked skin from looking like plastic. This is most of why an avatar reads as a person.
+        public float SkinSheen = 0.35f;
+        public float SkinRim = 0.55f;
+        public float SkinSoftness = 0.65f;
+
         void Start()
         {
-            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            var shader = Shader.Find("SplatViewer/Skin") ?? Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             _skin = new Material(shader) { name = "Avatar skin", color = new Color(0.82f, 0.68f, 0.58f) };
-            _hair = new Material(shader) { name = "Avatar hair", color = new Color(0.28f, 0.2f, 0.16f) };
+            _hair = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? shader)
+            { name = "Avatar hair", color = new Color(0.28f, 0.2f, 0.16f) };
+            SetSkin();
             if (Session != null)
             {
                 Session.Appearance += OnAppearance;
                 Session.Animations += OnAnimations;
                 Session.AvatarGone += id => Drop(id);
             }
+        }
+
+        public void SetSkin()
+        {
+            if (_skin == null) return;
+            if (_skin.HasProperty("_Sheen")) _skin.SetFloat("_Sheen", SkinSheen);
+            if (_skin.HasProperty("_Rim")) _skin.SetFloat("_Rim", SkinRim);
+            if (_skin.HasProperty("_Softness")) _skin.SetFloat("_Softness", SkinSoftness);
         }
 
         // ---- what the sim tells us ---------------------------------------------------------

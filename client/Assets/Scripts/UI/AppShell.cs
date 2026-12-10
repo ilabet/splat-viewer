@@ -35,6 +35,8 @@ namespace SplatViewer.UI
         public Camera Viewer;
         public SplatViewer.World.ViewerLighting Lighting;
         public Transform FollowTarget;      // the camera, which the view chases
+        public SplatViewer.World.ViewerPreset Preset;
+        public AvatarStudio Studio;
 
         public Font Face;                       // one font for the whole shell
         public Color Ink = new Color(0.96f, 0.97f, 1f);
@@ -62,7 +64,7 @@ namespace SplatViewer.UI
             (Sheet.Places,        "Places",  "\u25C9"),
             (Sheet.Conversations, "Chat",    "\u2709"),
             (Sheet.Inventory,     "Items",   "\u25A4"),
-            (Sheet.Look,          "Look",    "\u2699"),
+            (Sheet.Look,          "Studio",  "\u2699"),
         };
 
         void Start()
@@ -397,7 +399,7 @@ namespace SplatViewer.UI
                 case Sheet.Inventory: BuildInventory(); break;
                 case Sheet.Conversations: BuildConversations(); break;
                 case Sheet.Search: BuildSearch(); break;
-                case Sheet.Look: BuildLook(); break;
+                case Sheet.Look: Studio?.Open(); Close(); break;
                 case Sheet.Settings: BuildSettings(); break;
             }
         }
@@ -585,7 +587,8 @@ namespace SplatViewer.UI
         {
             Section("Your avatar");
             Row(Session.AgentName ?? "You", Session.RegionName);
-            TextButton(_sheetBody, "Rebake my textures", () => Session.Rebake(), Accent, 30, 0f);
+            TextButton(_sheetBody, "Open the studio", () => Studio?.Open(), Accent, 32, 0f);
+            TextButton(_sheetBody, "Rebake my textures", () => Session.Rebake(), Dim, 28, 0f);
 
             Section("Shape");
             foreach (var (label, id, current) in Session.ShapeSliders())
@@ -605,6 +608,11 @@ namespace SplatViewer.UI
 
         void BuildSettings()
         {
+            Section("Look");
+            var look = Row("Viewer style", Preset != null ? Preset.Current.ToString().Replace("One", "1").Replace("Two", "2") : "Preset 1");
+            TextButton(look, "Preset 1", () => { Preset?.Set(SplatViewer.World.Preset.One); Refresh(true); }, Accent, 26, 180f);
+            TextButton(look, "Preset 2", () => { Preset?.Set(SplatViewer.World.Preset.Two); Refresh(true); }, Dim, 26, 180f);
+
             Section("Graphics");
             Row("Quality", Lighting != null ? Lighting.Level.ToString() : "Medium");
             TextButton(_sheetBody, "Low", () => Lighting?.SetQuality(SplatViewer.World.Quality.Low), Dim, 28, 0f);

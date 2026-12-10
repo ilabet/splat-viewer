@@ -22,6 +22,7 @@ namespace SplatViewer.World
     public sealed class ViewerLighting : MonoBehaviour
     {
         public Quality Level = Quality.Medium;
+        public PresetLook Preset;              // set by ViewerPreset; drives every value below
         public Light Sun;
         public Light Fill;
         public Light Rim;
@@ -74,8 +75,8 @@ namespace SplatViewer.World
             {
                 rp.supportsHDR = Level != Quality.Low;
                 rp.msaaSampleCount = Level == Quality.High ? 4 : 2;
-                rp.shadowDistance = Level switch { Quality.Low => 16f, Quality.Medium => 24f, _ => 40f };
-                rp.shadowCascadeCount = Level switch { Quality.Low => 1, Quality.Medium => 2, _ => 4 };
+                rp.shadowDistance = Preset?.ShadowDistance ?? Level switch { Quality.Low => 16f, Quality.Medium => 24f, _ => 40f };
+                rp.shadowCascadeCount = Preset?.Cascades ?? Level switch { Quality.Low => 1, Quality.Medium => 2, _ => 4 };
                 rp.shadowDepthBias = 0.9f;
                 rp.shadowNormalBias = 0.6f;
 
@@ -90,6 +91,7 @@ namespace SplatViewer.World
             QualitySettings.antiAliasing = Level == Quality.High ? 4 : 2;
             QualitySettings.pixelLightCount = Level == Quality.Low ? 2 : 4;
 
+            var look = Preset;
             // ---- the sun: angle, colour and shadow behaviour by time of day -------------------
             var elevation = Mathf.Sin((SlHours - 6f) / 24f * Mathf.PI * 2f);
             var day = elevation > 0f;
@@ -97,37 +99,47 @@ namespace SplatViewer.World
             Sun.transform.rotation = Quaternion.Euler(Mathf.Max(4f, Mathf.Abs(elevation) * 88f), 144f, 0f);
             Sun.color = !day ? NightSun : horizon ? DuskSun : DaySun;
             Sun.intensity = Mathf.Clamp(Mathf.Abs(elevation) * 1.35f + 0.06f, 0.06f, 1.25f);
-            Sun.shadows = Level == Quality.Low ? LightShadows.Hard : LightShadows.Soft;
-            Sun.shadowStrength = horizon ? 0.42f : 0.72f;      // soft contact shadows, never black
+            Sun.shadows = look != null
+                ? (look.SoftShadows && Level != Quality.Low ? LightShadows.Soft : LightShadows.Hard)
+                : (Level == Quality.Low ? LightShadows.Hard : LightShadows.Soft);
+            Sun.shadowStrength = look != null ? look.ShadowStrength * (horizon ? 0.7f : 1f)
+                                              : (horizon ? 0.42f : 0.72f);
+            if (look != null)
+            {
+                Sun.color = !day ? NightSun : horizon ? DuskSun : look.Sun;
+                Sun.intensity = Mathf.Clamp(Sun.intensity, 0f, 1f) * look.SunIntensity;
+            }
             Sun.shadowBias = 0.03f;
             Sun.shadowNormalBias = 0.35f;
             Sun.shadowNearPlane = 0.2f;
 
             // ---- fill: from the opposite side, so nothing is ever flat black ------------------
             Fill.enabled = Level != Quality.Low;
-            Fill.color = day ? new Color(0.62f, 0.72f, 0.95f) : new Color(0.32f, 0.38f, 0.62f);
-            Fill.intensity = day ? 0.32f : 0.18f;
+            Fill.color = look != null ? look.Fill : day ? new Color(0.62f, 0.72f, 0.95f) : new Color(0.32f, 0.38f, 0.62f);
+            Fill.intensity = look != null ? (day ? look.FillIntensity : look.FillIntensity * 0.5f)
+                                          : (day ? 0.32f : 0.18f);
             Fill.shadows = LightShadows.None;
             Fill.transform.rotation = Quaternion.Euler(28f, 144f + 150f, 0f);
 
             // ---- rim: a light behind the subject, which is what separates a figure from a wall --
             Rim.enabled = Level != Quality.Low;
-            Rim.color = day ? new Color(1f, 0.97f, 0.92f) : new Color(0.7f, 0.78f, 1f);
-            Rim.intensity = day ? 0.55f : 0.3f;
+            Rim.color = look != null ? look.Rim : day ? new Color(1f, 0.97f, 0.92f) : new Color(0.7f, 0.78f, 1f);
+            Rim.intensity = look != null ? (day ? look.RimIntensity : look.RimIntensity * 0.5f)
+                                         : (day ? 0.55f : 0.3f);
             Rim.shadows = LightShadows.None;
             Rim.transform.rotation = Quaternion.Euler(18f, 144f + 190f, 0f);
 
             // ---- sky: a gradient, not a flat colour, which is most of the IMVU look -----------
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = day ? DaySky : NightSky;
-            RenderSettings.ambientEquatorColor = day ? DayEquator : NightSky * 1.4f;
-            RenderSettings.ambientGroundColor = day ? DayGround : NightGround;
+            RenderSettings.ambientSkyColor = look != null ? (day ? look.SkyTop : NightSky) : day ? DaySky : NightSky;
+            RenderSettings.ambientEquatorColor = look != null ? (day ? look.SkyHorizon : NightSky * 1.4f) : day ? DayEquator : NightSky * 1.4f;
+            RenderSettings.ambientGroundColor = look != null ? (day ? look.SkyGround : NightGround) : day ? DayGround : NightGround;
 
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogStartDistance = 45f;
-            RenderSettings.fogEndDistance = 150f;                // matches the far LOD ring
-            RenderSettings.fogColor = day ? new Color(0.68f, 0.76f, 0.88f) : new Color(0.06f, 0.07f, 0.12f);
+            RenderSettings.fogStartDistance = look?.FogStart ?? 45f;
+            RenderSettings.fogEndDistance = look?.FogEnd ?? 150f;   // matches the far LOD ring
+            RenderSettings.fogColor = day ? (look?.Fog ?? new Color(0.68f, 0.76f, 0.88f)) : new Color(0.06f, 0.07f, 0.12f);
 
             RenderSettings.reflectionIntensity = 0.7f;
             ApplyGrade(day);
@@ -157,15 +169,16 @@ namespace SplatViewer.World
             var bloom = profile.Has<Bloom>() ? profile.components.Find(c => c is Bloom) as Bloom
                                               : profile.Add<Bloom>(true);
             bloom.active = Level != Quality.Low;
-            bloom.intensity.Override(day ? 0.55f : 0.35f);
-            bloom.threshold.Override(1.05f);
-            bloom.scatter.Override(0.72f);
+            var look = Preset;
+            bloom.intensity.Override(day ? (look?.Bloom ?? 0.55f) : 0.35f);
+            bloom.threshold.Override(look?.BloomThreshold ?? 1.05f);
+            bloom.scatter.Override(look?.Scatter ?? 0.72f);
 
             var color = profile.Has<ColorAdjustments>() ? profile.components.Find(c => c is ColorAdjustments) as ColorAdjustments
                                                         : profile.Add<ColorAdjustments>(true);
-            color.postExposure.Override(day ? 0.12f : -0.15f);
-            color.contrast.Override(12f);
-            color.saturation.Override(8f);
+            color.postExposure.Override(day ? (look?.Exposure ?? 0.12f) : -0.15f);
+            color.contrast.Override(look?.Contrast ?? 12f);
+            color.saturation.Override(look?.Saturation ?? 8f);
 
             var wb = profile.Has<WhiteBalance>() ? profile.components.Find(c => c is WhiteBalance) as WhiteBalance
                                                  : profile.Add<WhiteBalance>(true);
@@ -176,11 +189,11 @@ namespace SplatViewer.World
                                                    : profile.Add<SplitToning>(true);
             split.shadows.Override(new Color(0.42f, 0.48f, 0.68f));
             split.highlights.Override(new Color(0.95f, 0.88f, 0.78f));
-            split.balance.Override(-10f);
+            split.balance.Override(look?.CoolShadows ?? -10f);
 
             var vignette = profile.Has<Vignette>() ? profile.components.Find(c => c is Vignette) as Vignette
                                                    : profile.Add<Vignette>(true);
-            vignette.intensity.Override(0.22f);
+            vignette.intensity.Override(look?.Vignette ?? 0.22f);
             vignette.smoothness.Override(0.55f);
 
             // Ambient occlusion is a renderer feature in URP, not a volume override; it is added by

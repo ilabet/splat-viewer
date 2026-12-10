@@ -74,6 +74,40 @@ bubbles (mine right, theirs left, timestamped), and carries the friends list —
 **IM** to open a thread and **Go** to follow someone who is online. Unread IMs raise a count on the
 dock button so a message is never missed while you are in the world.
 
+## Two presets
+
+Settings › Look switches the whole viewer between two styles, saved on the device:
+
+| | **Preset 1** | **Preset 2** |
+|---|---|---|
+| Sun | warm, soft, low shadow strength | white, higher, hard contact shadows |
+| Fill / rim | big cool fill, strong rim | small fill, thin rim |
+| Sky | pastel gradient, bright horizon | deeper blue, natural horizon |
+| Bloom | strong, low threshold | subtle, high threshold |
+| Grade | warm highlights, cool shadows, +12 saturation | neutral, +18 contrast, -4 saturation |
+| Cascades | 2 at 26 m | 4 at 40 m |
+| Camera | 2.1 m, 10° | 2.35 m, 16° |
+
+`World/ViewerPreset.cs` holds both as data (`Looks.One`, `Looks.Two`) and pushes them into
+`ViewerLighting` and a real sky (`Assets/Shaders/SkyGradient.shader`, a three-band gradient), so
+neither is a filter over the other: they are different lights.
+
+## The avatar studio
+
+`UI/AvatarStudio.cs` is a mode of its own, opened from the dock or the Look sheet. The world dims, a
+pedestal and a two-light studio appear, and the bottom half of the screen becomes four tabs:
+
+- **Build** — every shape slider, three quick builds (Slim / Athletic / Soft) and a rebake.
+- **Create** — wearables and attachments worn straight from the studio, with a search field.
+- **Photo** — orbit, height and distance sliders, a slow turn, six filters (Natural, Warm, Cool,
+  Film, Bright, Mono) and **Capture**, which renders the camera's frame to a PNG in the phone's
+  pictures folder (`persistentDataPath/Pictures`).
+- **Studio** — key and fill light levels and four backdrops.
+
+Avatars are drawn with `Assets/Shaders/Skin.shader`: wrapped diffuse so light scatters through the
+silhouette, a fresnel rim, and a soft sheen instead of a hard specular, which is what stops a baked
+body looking like painted plastic.
+
 ## Controls that actually move you
 
 The HUD is the thing you touch all day, so it is built like a game's, not like a menu:
