@@ -45,7 +45,10 @@ namespace SplatViewer.UI
         public Sheet Open { get; private set; }
         public readonly List<string> Notices = new List<string>();
 
+        public MessageCenter Center;
+
         Canvas _canvas;
+        public Canvas CanvasRoot => _canvas;
         RectTransform _sheet, _sheetBody;
         Text _title, _where, _status;
         GameObject _dock;
@@ -74,7 +77,7 @@ namespace SplatViewer.UI
                 Session.Chat += OnChat;
                 Session.Alert += OnAlert;
                 Session.TeleportProgress += OnTeleport;
-                Session.IMArrived += _ => { if (Open != Sheet.Conversations) _badge++; };
+                Session.IMArrived += OnImArrived;
             }
         }
 
@@ -332,7 +335,9 @@ namespace SplatViewer.UI
 
             var unread = Session.Threads.Count(t => t.Unread > 0);
             Section(unread > 0 ? $"Conversations  ·  {unread} unread" : "Conversations");
-            var threads = Session.Threads.OrderByDescending(t => t.Last).ToList();
+            var threads = Session.Threads
+                .Where(t => !Session.IsMuted(t.Id))
+                .OrderByDescending(t => t.Last).ToList();
             foreach (var t in threads)
             {
                 var id = t.Id;
@@ -377,13 +382,24 @@ namespace SplatViewer.UI
                 foreach (var (mine, text, at) in thread.Messages.TakeLast(60))
                     Bubble(mine, text, at);
 
+            if (Center != null && Center.IsTyping(id))
+                Row($"{title} is typing\u2026", "");
+
             var reply = Input(_sheetBody, "Message", "");
             TextButton(_sheetBody, "Send", () =>
             {
                 Session.SendIM(id, reply.text);
                 reply.text = "";
+                Center?.ClearTyping(id);
                 Refresh(true);
             }, Accent, 30, 0f);
+
+            var muted = Session.IsMuted(id);
+            TextButton(_sheetBody, muted ? "Unmute" : "Mute", () =>
+            {
+                Session.SetMuted(id, !muted);
+                Refresh(true);
+            }, Dim, 26, 0f);
         }
 
         // A message bubble: mine on the right, theirs on the left.
@@ -484,6 +500,29 @@ namespace SplatViewer.UI
 
         // ---- small builders ---------------------------------------------------------------------
         void OnChat(string line) { /* the conversation sheet reads Session.ChatLog */ }
+
+        // An IM lights the dock badge; the banner does the telling.
+        void OnImArrived(IlSession.Thread t)
+        {
+            if (Open != Sheet.Conversations) _badge = Center != null ? Center.UnreadCount : _badge + 1;
+            RefreshDock();
+        }
+
+        // The dock labels are rebuilt when the unread count changes.
+        void RefreshDock()
+        {
+            if (_dock == null) return;
+            var n = Dock.Length;
+            for (int i = 0; i < n; i++)
+            {
+                var (sheet, label, glyph) = Dock[i];
+                var child = _dock.transform.GetChild(i);
+                if (child == null) continue;
+                var t = child.GetComponentInChildren<Text>();
+                if (t == null) continue;
+                t.text = sheet == Sheet.Conversations && _badge > 0 ? $"{glyph}\n{label} ({_badge})" : $"{glyph}\n{label}";
+            }
+        }
         void OnAlert(string line) { Notices.Insert(0, line); if (Notices.Count > 50) Notices.RemoveAt(50); }
         void OnTeleport(string line) { _status.text = line; }
 

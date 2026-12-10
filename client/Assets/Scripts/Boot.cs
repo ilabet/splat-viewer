@@ -101,6 +101,19 @@ namespace SplatViewer
             shell.Viewer = cam;
             shell.Lighting = light;
 
+            // Messaging: one centre for unread state, the banner at the top, the dock badge below.
+            var center = Object.FindAnyObjectByType<SplatViewer.UI.MessageCenter>();
+            if (center == null) center = shell.gameObject.AddComponent<SplatViewer.UI.MessageCenter>();
+            center.Session = session;
+            shell.Center = center;
+
+            var banner = Object.FindAnyObjectByType<SplatViewer.UI.MessageBanner>();
+            if (banner == null) banner = shell.gameObject.AddComponent<SplatViewer.UI.MessageBanner>();
+            banner.Center = center;
+            banner.Session = session;
+            banner.Shell = shell;
+            banner.Face = shell.Face;
+
             // The camera rig: fly where the finger points, with the avatar following.
             if (cam.GetComponent<ViewerInput>() == null) cam.gameObject.AddComponent<ViewerInput>();
 

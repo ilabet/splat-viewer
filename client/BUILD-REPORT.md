@@ -74,6 +74,24 @@ bubbles (mine right, theirs left, timestamped), and carries the friends list —
 **IM** to open a thread and **Go** to follow someone who is online. Unread IMs raise a count on the
 dock button so a message is never missed while you are in the world.
 
+## The messaging layer
+
+`UI/MessageCenter.cs` holds everything messaging shares between the world and the sheets:
+
+- **`MessageCenter`** — the unread list, the typing state (cleared after six seconds), and the one
+  place both the dock badge and the banner read from. Muted agents never reach it.
+- **`MessageBanner`** — a toast at the top of the screen when an IM lands while you are in the world:
+  who it is from, what they said, **Reply** and **Dismiss**. Reply turns the toast into an input box
+  and sends without leaving the world; Dismiss files it as unread and the next queued message takes
+  its place. Banners never cover an open sheet, because the sheet already shows the message.
+- **Typing indicators** arrive as their own dialogs and light up the thread ("Kara is typing…")
+  without ever becoming a message.
+
+People now carries **your own presence** (Away / Busy, sent with the grid's auto-response), your
+**groups** with a chat button that opens a group thread, and everyone in the region. Threads carry a
+**Mute** button that also updates the grid's own mute list, so a muted resident stays muted in a
+full viewer too.
+
 ## Detail that falls off with distance
 
 `World/LodRings.cs` gives every object a ring, once every half second, and only touches objects that

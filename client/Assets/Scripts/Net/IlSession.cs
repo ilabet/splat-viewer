@@ -37,6 +37,7 @@ namespace SplatViewer.Net
         public event Action<SplatViewer.Avatar.AvatarLook> Appearance;
         public event Action<UUID, List<LibreMetaverse.Animation>> Animations;
         public event Action<Thread> IMArrived;
+        public event Action FriendsChanged;
 
         public static IlSession Create() => new IlSession();
 
@@ -275,8 +276,25 @@ namespace SplatViewer.Net
             _client.Objects.AvatarUpdate += (_, e) => AnimationsChanged(e.Avatar);
             _client.Avatars.AvatarAnimation += (_, e) => Animations?.Invoke(e.AvatarID, e.Animations);
             _client.Self.IM += OnIm;
-            _client.Friends.FriendOnline += (_, e) => Notice?.Invoke($"{e.Friend.Name} is online");
-            _client.Friends.FriendOffline += (_, e) => Notice?.Invoke($"{e.Friend.Name} went offline");
+            _client.Friends.FriendOnline += (_, e) => { Notice?.Invoke($"{e.Friend.Name} is online"); FriendsChanged?.Invoke(); };
+            _client.Friends.FriendOffline += (_, e) => { Notice?.Invoke($"{e.Friend.Name} went offline"); FriendsChanged?.Invoke(); };
+            _client.Friends.friendsListReady += (_, __) => FriendsChanged?.Invoke();
+            _client.Friends.FriendNames += (_, __) => FriendsChanged?.Invoke();
+            _client.Groups.CurrentGroups += (_, e) =>
+            {
+                if (e?.Groups == null) return;
+                _groups.Clear();
+                foreach (var kv in e.Groups)
+                {
+                    var name = kv.Value.Name;              // a field, not a property
+                    _groups.Add((kv.Key, string.IsNullOrEmpty(name) ? kv.Key.ToString() : name));
+                }
+            };
+            _client.Avatars.UUIDNameReply += (_, e) =>
+            {
+                if (e?.Names == null) return;
+                foreach (var kv in e.Names) DisplayName?.Invoke(kv.Key, kv.Value);
+            };
         }
 
         // Every avatar update carries the animation list the sim is playing for that avatar.
@@ -307,6 +325,8 @@ namespace SplatViewer.Net
         public Thread ThreadFor(UUID id) => _threads.TryGetValue(id, out var t) ? t : null;
 
         public event Action<string> Notice;
+        public event Action<UUID> Typing;                 // someone is typing at us
+        public event Action<UUID, string> DisplayName;    // a better name for an agent
 
         void OnIm(object _, InstantMessageEventArgs e)
         {
@@ -314,8 +334,9 @@ namespace SplatViewer.Net
             var id = im.FromAgentID;
             var dialog = im.Dialog;
 
-            // Typing indicators and session plumbing are not messages.
-            if (dialog == InstantMessageDialog.StartTyping || dialog == InstantMessageDialog.StopTyping) return;
+            // Typing indicators are not messages; they only light up the thread.
+            if (dialog == InstantMessageDialog.StartTyping) { Typing?.Invoke(id); return; }
+            if (dialog == InstantMessageDialog.StopTyping) return;
 
             var group = im.GroupIM || dialog == InstantMessageDialog.SessionGroupStart;
             var fromObject = dialog == InstantMessageDialog.MessageFromObject || dialog == InstantMessageDialog.MessageBox;
@@ -376,6 +397,101 @@ namespace SplatViewer.Net
         public void OfferFriendship(UUID id) => _client?.Friends.OfferFriendship(id);
 
         public void AcceptFriendship(UUID from, UUID session) => _client?.Friends.AcceptFriendship(from, session);
+
+        // ---- names, groups and presence -------------------------------------------------------
+        // The grid's own name for an agent, asked for once per agent and cached.
+        readonly Dictionary<UUID, string> _names = new();
+
+        public string NameOf(UUID id, string fallback = null)
+        {
+            if (id == AgentId) return AgentName ?? fallback ?? "You";
+            if (_names.TryGetValue(id, out var n) && !string.IsNullOrEmpty(n)) return n;
+            var fromSim = AvatarState(id)?.name;
+            if (!string.IsNullOrEmpty(fromSim)) { _names[id] = fromSim; return fromSim; }
+            _client?.Avatars.RequestAvatarName(id);
+            return fallback ?? id.ToString();
+        }
+
+        public void LearnName(UUID id, string name) { if (!string.IsNullOrEmpty(name)) _names[id] = name; }
+
+        public IEnumerable<(UUID id, string name)> Groups()
+        {
+            // The group list arrives as an event after RequestCurrentGroups; it is kept here.
+            var list = new List<(UUID, string)>(_groups);
+            list.Sort((a, b) => string.Compare(a.Item2, b.Item2, StringComparison.OrdinalIgnoreCase));
+            return list;
+        }
+
+        public void ActivateGroup(UUID id) => _client?.Groups.ActivateGroup(id);
+
+        readonly List<(UUID id, string name)> _groups = new();
+
+        public void RefreshGroups() => _client?.Groups.RequestCurrentGroups();
+
+        // Someone typing at us, so the thread can show it.
+        public void SendTyping(UUID id, bool typing)
+        {
+            try
+            {
+                _client?.Self.InstantMessage(AgentName ?? "You", id, "", UUID.Random(),
+                    typing ? InstantMessageDialog.StartTyping : InstantMessageDialog.StopTyping,
+                    InstantMessageOnline.Online, Position, RegionId, new byte[0]);
+            }
+            catch { }
+        }
+
+        public UUID RegionId => _client?.Network.CurrentSim?.ID ?? UUID.Zero;
+
+        // ---- being present -------------------------------------------------------------------
+        // Away and busy are what other people see; a status is the little note they read.
+        public bool Away { get; private set; }
+        public bool Busy { get; private set; }
+
+        public void SetPresence(bool away, bool busy)
+        {
+            Away = away; Busy = busy;
+            // Away is shown to other people through the grid's own auto-response.
+            try
+            {
+                if (away) _client.Self.InstantMessage(AgentName ?? "You", AgentId, "Away", UUID.Zero,
+                    InstantMessageDialog.BusyAutoResponse, InstantMessageOnline.Online, Position, RegionId, new byte[0]);
+            }
+            catch { }
+        }
+
+        // ---- muting --------------------------------------------------------------------------
+        // A muted agent's chat and IMs stop reaching the UI; the session still sees them.
+        public readonly HashSet<UUID> Muted = new HashSet<UUID>();
+        public bool IsMuted(UUID id) => Muted.Contains(id);
+        public void SetMuted(UUID id, bool muted)
+        {
+            if (muted) Muted.Add(id); else Muted.Remove(id);
+            try
+            {
+                if (muted) _client?.Self.UpdateMuteListEntry(MuteType.Resident, id, NameOf(id));
+                else _client?.Self.RemoveMuteListEntry(id, NameOf(id));
+            }
+            catch { }
+        }
+
+        // ---- walking -------------------------------------------------------------------------
+        // A tap-to-go target: the camera sends one and the avatar walks to it.
+        Vector3? _walkTo;
+
+        public void WalkTo(Vector3 target) => _walkTo = target;
+
+        public void WalkTick()
+        {
+            if (!_walkTo.HasValue) return;
+            var here = Position;
+            var to = new Vector3(_walkTo.Value.X - here.X, 0f, _walkTo.Value.Y - here.Y);
+            var flat = new UnityEngine.Vector2(to.X, to.Z);
+            if (flat.magnitude < 1.5f) { _walkTo = null; SendMovement(0f, false, false); return; }
+            var heading = Mathf.Atan2(flat.x, flat.y);
+            SendMovement(heading, false, flat.magnitude > 12f);
+        }
+
+        public void StopWalking() { _walkTo = null; SendMovement(0f, false, false); }
 
         // A kill carries only the sim's local id, so the avatar is found by that.
         void Removed(uint localId)
@@ -545,12 +661,12 @@ namespace SplatViewer.Net
             m.SendUpdate(false);
         }
 
-        public void SendMovement(float heading, bool flying)
+        public void SendMovement(float heading, bool flying, bool running = false)
         {
             var m = _client?.Self.Movement;
             if (m == null) return;
             m.Fly = flying;
-            m.UpdateFromHeading(heading, false);
+            m.UpdateFromHeading(heading, running);
             m.SendUpdate(false);
         }
 
