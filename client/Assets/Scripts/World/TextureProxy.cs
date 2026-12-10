@@ -8,6 +8,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
+using UUID = LibreMetaverse.UUID;
 
 namespace SplatViewer.World
 {
@@ -21,6 +22,14 @@ namespace SplatViewer.World
         readonly ConcurrentDictionary<string, Texture2D> _done = new();
         readonly Queue<Action> _uploads = new();
         readonly Dictionary<string, List<Action<Texture2D>>> _waiting = new();
+
+        // Texture ids are Second Life asset UUIDs; the proxy fetches them from the grid's CDN.
+        public void Request(UUID assetId, LodRing ring, Action<Texture2D> onReady)
+        {
+            if (assetId == UUID.Zero) { onReady?.Invoke(null); return; }
+            // secondlife.io serves the texture by UUID
+            Request($"http://asset-cdn.glb.agni.lindenlab.com/?texture_id={assetId}", ring, onReady);
+        }
 
         // Size by LOD ring: full detail near, 256 px in the middle, 128 px far away.
         public static int SizeFor(LodRing ring) => ring switch
@@ -49,8 +58,9 @@ namespace SplatViewer.World
 
         async Task Fetch(string key, string assetUrl, int size)
         {
-            var fmt = UseAstc ? "astc" : "etc2";
-            var url = $"{Gateway.TrimEnd('/')}/tex?url={Uri.EscapeDataString(assetUrl)}&w={size}&fmt={fmt}";
+            // RGBA8: the proxy cannot compress to ASTC without astcenc on the server, and a phone
+            // can upload raw RGBA just fine. Asking for astc here would return the same bytes.
+            var url = $"{Gateway.TrimEnd('/')}/tex?url={Uri.EscapeDataString(assetUrl)}&w={size}&fmt=rgba";
             Texture2D tex = null;
             try
             {
