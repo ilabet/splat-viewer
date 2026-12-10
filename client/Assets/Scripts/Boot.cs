@@ -77,6 +77,13 @@ namespace SplatViewer
             }
             light.Sun = light.GetComponent<Light>();
 
+            // Avatars with their real bakes and proportions.
+            var bodies = Object.FindAnyObjectByType<SplatViewer.Avatar.AvatarBodies>();
+            if (bodies == null) bodies = new GameObject("AvatarBodies").AddComponent<SplatViewer.Avatar.AvatarBodies>();
+            bodies.Session = session;
+            bodies.Textures = proxy;
+            bodies.Viewer = cam;
+
             // The camera rig: fly where the finger points, with the avatar following.
             if (cam.GetComponent<ViewerInput>() == null) cam.gameObject.AddComponent<ViewerInput>();
 

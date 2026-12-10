@@ -27,8 +27,7 @@ namespace SplatViewer.World
         public void Request(UUID assetId, LodRing ring, Action<Texture2D> onReady)
         {
             if (assetId == UUID.Zero) { onReady?.Invoke(null); return; }
-            // secondlife.io serves the texture by UUID
-            Request($"http://asset-cdn.glb.agni.lindenlab.com/?texture_id={assetId}", ring, onReady);
+            Request($"secondlife://{assetId}", ring, onReady);
         }
 
         // Size by LOD ring: full detail near, 256 px in the middle, 128 px far away.
@@ -44,6 +43,9 @@ namespace SplatViewer.World
         {
             var size = SizeFor(ring);
             if (size == 0) { onReady?.Invoke(null); return; }
+            // An asset id, not a URL: the proxy builds the grid URL itself (api/AssetProxy.cs).
+            if (assetUrl.StartsWith("secondlife://"))
+                assetUrl = $"{Gateway.TrimEnd('/')}/tex/asset/{assetUrl.Substring("secondlife://".Length)}?w={size}";
             var key = assetUrl + "|" + size;
             if (_done.TryGetValue(key, out var cached)) { onReady?.Invoke(cached); return; }
 

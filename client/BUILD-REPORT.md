@@ -58,7 +58,10 @@ server, from the phone; it is never stored and never sent to the gateway (Policy
 After a successful sign-in `Boot` loads the `World` scene and hands it the live session:
 
 - the region floor, so the viewer never shows the void;
-- every avatar in the sim as a name-tagged figure, name tag hidden beyond 40 m;
+- every avatar from its own appearance packet: a body whose proportions come from the visual
+  parameters (height, build, muscle, head size, torso and leg length) and the grid's **baked
+  textures** for head, torso, legs, hair and skirt, fetched through the proxy, plus a marker at
+  each worn item's attachment point; name tag hidden beyond 40 m;
 - every primitive as a textured box, textures fetched through the gateway's `/tex` proxy;
 - a chat log (local chat, alerts, teleport progress), a say box, a teleport box (`Region/x/y/z`);
 - your position streamed to the grid at 10 Hz, heading from the camera.
@@ -66,6 +69,7 @@ After a successful sign-in `Boot` loads the `World` scene and hands it the live 
 ## Not yet in this build
 
 - Sculpted and mesh prims render as boxes; terrain height is flat.
-- Avatar appearance, attachments and animations are not fetched (figures are capsules).
+- Attachments are markers at their attachment points, not their real prims; animations are not
+  applied, so figures stand still.
 - Chat is local only; no IM, friends, inventory or map windows.
 - Textures are RGBA8 from the proxy: no ASTC, so VRAM drops with resolution only.

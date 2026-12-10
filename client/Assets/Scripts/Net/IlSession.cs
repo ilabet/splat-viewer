@@ -29,6 +29,8 @@ namespace SplatViewer.Net
         public event Action<string> Alert;
         public event Action<string> TeleportProgress;
         public event Action<UUID> AvatarAppeared;
+        public event Action<UUID> AvatarGone;
+        public event Action<SplatViewer.Avatar.AvatarLook> Appearance;
 
         public static IlSession Create() => new IlSession();
 
@@ -94,6 +96,36 @@ namespace SplatViewer.Net
             _client.Self.AlertMessage += (_, e) => Alert?.Invoke(e.Message);
             _client.Self.TeleportProgress += (_, e) => TeleportProgress?.Invoke(e.Message);
             _client.Objects.AvatarUpdate += (_, e) => AvatarAppeared?.Invoke(e.Avatar.ID);
+            _client.Objects.KillObject += (_, e) => Removed(e.ObjectLocalID);
+            _client.Avatars.AvatarAppearance += OnAppearance;
+        }
+
+        // A kill carries only the sim's local id, so the avatar is found by that.
+        void Removed(uint localId)
+        {
+            var sim = _client?.Network.CurrentSim;
+            if (sim?.ObjectsAvatars == null) return;
+            foreach (var kv in sim.ObjectsAvatars)
+                if (kv.Value != null && kv.Value.LocalID == localId) { AvatarGone?.Invoke(kv.Value.ID); return; }
+        }
+
+        // An appearance packet is the whole look: baked textures per body region, and the visual
+        // parameters that give the figure its proportions.
+        void OnAppearance(object _, AvatarAppearanceEventArgs e)
+        {
+            if (e.FaceTextures == null && e.DefaultTexture == null) return;
+            var look = new SplatViewer.Avatar.AvatarLook
+            {
+                Id = e.AvatarID,
+                Faces = e.FaceTextures,
+                DefaultFace = e.DefaultTexture,
+                HasBody = true,
+            };
+            var vp = e.DecodeVisualParams();
+            var ints = new Dictionary<int, float>();
+            foreach (var kv in vp) ints[kv.Key] = kv.Value;
+            SplatViewer.Avatar.VisualShape.Apply(look, ints);
+            Appearance?.Invoke(look);
         }
 
         // ---- world ---------------------------------------------------------------------------
@@ -133,6 +165,16 @@ namespace SplatViewer.Net
                 catch { /* a prim without a face is still a prim */ }
                 yield return (p.ID, p.Position, p.Scale, p.Rotation, tex);
             }
+        }
+
+        // Name and position of one avatar, as the sim last said.
+        public (string name, Vector3 pos)? AvatarState(UUID id)
+        {
+            var sim = _client?.Network.CurrentSim;
+            if (sim?.ObjectsAvatars == null) return null;
+            foreach (var kv in sim.ObjectsAvatars)
+                if (kv.Value != null && kv.Value.ID == id) return (kv.Value.Name, kv.Value.Position);
+            return null;
         }
 
         public void Say(string text) => _client?.Self.Chat(text, 0, ChatType.Normal, false);

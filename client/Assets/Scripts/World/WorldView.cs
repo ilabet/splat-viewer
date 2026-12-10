@@ -47,6 +47,7 @@ namespace SplatViewer.World
         Text _where, _chatText;
         InputField _chatInput, _tpInput;
         readonly List<string> _chatLines = new();
+        int _avatarCount;
         float _nextMove;
         bool _flying;
 
@@ -177,7 +178,7 @@ namespace SplatViewer.World
             if (_where == null) return;
             var p = Session.Position;
             _where.text = $"{Session.RegionName}  {p.X:0},{p.Y:0},{p.Z:0}\n" +
-                          $"avatars {_avatars.Count}  prims {_prims.Count}";
+                          $"avatars {_avatarCount}  prims {_prims.Count}";
             if (_chatText) _chatText.text = string.Join("\n", _chatLines);
         }
 
@@ -195,59 +196,12 @@ namespace SplatViewer.World
             go.GetComponent<Renderer>().sharedMaterial = _groundMat;
         }
 
+        // Avatars are drawn by AvatarBodies from their real appearance; this view only records where
+        // they are, so the HUD can count them.
         void SyncAvatars()
         {
-            var seen = new HashSet<UUID>();
-            foreach (var (id, name, pos) in Session.Avatars())
-            {
-                if (_avatars.Count >= MaxAvatars && !_avatars.ContainsKey(id)) continue;
-                seen.Add(id);
-                if (!_avatars.TryGetValue(id, out var go))
-                {
-                    go = _avatarPool.Count > 0 ? _avatarPool.Pop() : MakeAvatar();
-                    go.SetActive(true);
-                    go.transform.SetParent(_root, false);
-                    _avatars[id] = go;
-                }
-                go.transform.position = ToUnity(pos) + Vector3.up * 1.0f;
-                go.name = string.IsNullOrEmpty(name) ? "Avatar" : name;
-                var label = go.GetComponentInChildren<TextMesh>();
-                if (label)
-                {
-                    label.text = go.name;
-                    bool near = Viewer && Vector3.Distance(Viewer.transform.position, go.transform.position) < NameTagDistance;
-                    label.gameObject.SetActive(near);
-                }
-            }
-
-            // avatars that left the sim go back to the pool
-            var gone = new List<UUID>();
-            foreach (var kv in _avatars) if (!seen.Contains(kv.Key)) gone.Add(kv.Key);
-            foreach (var id in gone)
-            {
-                var go = _avatars[id];
-                go.SetActive(false);
-                _avatarPool.Push(go);
-                _avatars.Remove(id);
-            }
-        }
-
-        GameObject MakeAvatar()
-        {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            go.transform.localScale = new Vector3(0.45f, 0.9f, 0.45f);
-            Destroy(go.GetComponent<Collider>());
-            go.GetComponent<Renderer>().sharedMaterial = _avatarMat;
-
-            var tag = new GameObject("name");
-            tag.transform.SetParent(go.transform, false);
-            tag.transform.localPosition = new Vector3(0, 1.1f, 0);
-            var mesh = tag.AddComponent<TextMesh>();
-            mesh.characterSize = 0.12f;
-            mesh.fontSize = 48;
-            mesh.anchor = TextAnchor.MiddleCenter;
-            mesh.color = Color.white;
-            return go;
+            _avatarCount = 0;
+            foreach (var _ in Session.Avatars()) _avatarCount++;
         }
 
         void SyncPrims()
