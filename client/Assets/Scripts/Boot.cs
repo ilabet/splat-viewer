@@ -84,6 +84,12 @@ namespace SplatViewer
             bodies.Textures = proxy;
             bodies.Viewer = cam;
 
+            // The shell: Aurora's shape on a phone - dock, top bar, sheets over the world.
+            var shell = Object.FindAnyObjectByType<SplatViewer.UI.AppShell>();
+            if (shell == null) shell = new GameObject("Shell").AddComponent<SplatViewer.UI.AppShell>();
+            shell.Session = session;
+            shell.Viewer = cam;
+
             // The camera rig: fly where the finger points, with the avatar following.
             if (cam.GetComponent<ViewerInput>() == null) cam.gameObject.AddComponent<ViewerInput>();
 

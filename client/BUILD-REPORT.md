@@ -50,6 +50,25 @@ make that file compile and link in a Unity player.
 The earlier 29.7 MB APK compiled and installed but could not log in: the LibreMetaverse assemblies
 had been dropped in as placeholders.
 
+## The shell
+
+The client is shaped like Aurora Viewer, rebuilt for a phone: one persistent world with sheets that
+slide over it, a dock at the bottom, a top bar that shows the region and your position, and a single
+notice list. `UI/AppShell.cs` builds it in code, so the scene stays two objects:
+
+| Dock | Sheet | What it does |
+|---|---|---|
+| People | who is here | every avatar with its position, and **Follow** (walks toward them) |
+| Places | where to go | teleport by `Region/x/y/z`, landmarks, regions you visited |
+| Chat | conversations | nearby chat as lines, a say box, the notice list |
+| Items | inventory | the whole tree, search, **Wear** a wearable or open a landmark |
+| Look | your avatar | shape sliders (height, fat, muscle, head, torso, legs), rebake, gestures |
+
+Settings (graphics, fly, account, about) sits behind the Look sheet's section list. Everything is
+driven through `IlSession`, which now exposes the phone-sized surface: `Avatars`, `Inventory`,
+`Search` (residents and places through the directory), `Gestures`, `SetShape`, `Follow`, `Wear`,
+`TeleportSlurl`.
+
 ## What the app does today
 
 `Login` scene: name, password, ToS checkbox, sign in. The password goes only to Linden Lab's login

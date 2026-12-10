@@ -13,6 +13,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using LibreMetaverse;
 using LibreMetaverse.Assets;
+using System.Linq;
+using Vector3 = LibreMetaverse.Vector3;
+using Quaternion = LibreMetaverse.Quaternion;
+using Mathf = UnityEngine.Mathf;
 using LibreMetaverse.Imaging;
 
 namespace SplatViewer.Net
@@ -34,6 +38,174 @@ namespace SplatViewer.Net
         public event Action<UUID, List<LibreMetaverse.Animation>> Animations;
 
         public static IlSession Create() => new IlSession();
+
+        // ---- what the shell shows -----------------------------------------------------------
+        public string Gateway { get; set; } = "";
+        public string AgentName { get; private set; }
+        public bool HighQualityTextures { get; set; } = true;
+        public readonly List<string> ChatLog = new List<string>();
+        public readonly List<string> VisitedRegions = new List<string>();
+        public readonly List<(string name, string slurl)> LandmarkList = new List<(string, string)>();
+
+        public IEnumerable<string> Visited() => VisitedRegions;
+        public IEnumerable<(string name, string slurl)> Landmarks() => LandmarkList;
+
+        public void Follow(UUID id)
+        {
+            // Following is a local affair: walk toward the target each frame. The shell only starts
+            // it, the movement tick keeps it up.
+            _follow = id;
+        }
+
+        UUID _follow = UUID.Zero;
+
+        public bool TeleportTo(string text) => TeleportTo(text, out _);
+
+        // "Region/x/y/z" or "x y z" in the current region.
+        public bool TeleportTo(string text, out string error)
+        {
+            error = null;
+            if (string.IsNullOrWhiteSpace(text)) { error = "Type a region, or x y z."; return false; }
+            var parts = text.Trim().Replace(',', ' ').Split('/', ' ');
+            var nums = new List<float>();
+            string region = null;
+            foreach (var raw in parts)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                if (float.TryParse(raw, out var f)) nums.Add(f);
+                else region = raw;
+            }
+            if (region == null) region = RegionName;
+            var x = nums.Count > 0 ? nums[0] : 128f;
+            var y = nums.Count > 1 ? nums[1] : 128f;
+            var z = nums.Count > 2 ? nums[2] : 25f;
+            _ = Teleport(region, new Vector3(x, y, z));
+            return true;
+        }
+
+        public bool TeleportSlurl(string slurl)
+        {
+            if (string.IsNullOrWhiteSpace(slurl)) return false;
+            var tail = slurl;
+            var at = slurl.IndexOf("secondlife://", StringComparison.OrdinalIgnoreCase);
+            if (at >= 0) tail = slurl.Substring(at + "secondlife://".Length);
+            return TeleportTo(Uri.UnescapeDataString(tail), out _);
+        }
+
+        public void Rebake()
+        {
+            try { _client?.Appearance.RequestSetAppearance(true); } catch { }
+        }
+
+        // The shape sliders a phone can usefully show: the ones that change the silhouette.
+        public IEnumerable<(string label, int id, float value)> ShapeSliders()
+        {
+            var vp = _client?.Appearance?.MyVisualParameters;
+            float At(int id) => vp != null && id < vp.Length ? vp[id] / 255f : 0.5f;
+            yield return ("Height", 33, At(33));
+            yield return ("Body fat", 105, At(105));
+            yield return ("Muscle", 106, At(106));
+            yield return ("Head size", 31, At(31));
+            yield return ("Torso length", 155, At(155));
+            yield return ("Leg length", 157, At(157));
+        }
+
+        public void SetShape(int id, float value)
+        {
+            var vp = _client?.Appearance?.MyVisualParameters;
+            if (vp == null || id < 0 || id >= vp.Length) return;
+            vp[id] = (byte)Mathf.RoundToInt(Mathf.Clamp01(value) * 255f);
+            _ = _client.Appearance.RequestSetAppearance(false);
+        }
+
+        public IEnumerable<(string name, UUID id)> Gestures()
+        {
+            var found = new List<(string, UUID)>();
+            foreach (var item in AllItems())
+                if (item.AssetType == AssetType.Gesture) found.Add((item.Name, item.UUID));
+            return found;
+        }
+
+        public void PlayGesture(UUID id) => _ = _client?.Self.PlayGestureAsync(id, _cts.Token);
+
+        public void StopAnimating()
+        {
+            try
+            {
+                var self = _client?.Self;
+                if (self == null) return;
+                foreach (var kv in self.ActiveGestures) self.DeactivateGesture(kv.Key);
+            }
+            catch { }
+        }
+
+        public void Wear(UUID itemId)
+        {
+            var item = Find(itemId);
+            if (item == null) return;
+            try { _client.Appearance.AddToOutfit(item, true); } catch { }
+        }
+
+        public void OpenItem(UUID itemId)
+        {
+            var item = Find(itemId);
+            if (item?.AssetType == AssetType.Landmark) TeleportSlurl(item.Name);
+        }
+
+        public InventoryItem Find(UUID id)
+        {
+            foreach (var i in AllItems()) if (i.UUID == id) return i;
+            return null;
+        }
+
+        // Every item in the tree, depth first. The store's node tree is the only complete list.
+        public IEnumerable<InventoryItem> AllItems()
+        {
+            var root = _client?.Inventory?.Store?.RootNode;
+            if (root == null) yield break;
+            var stack = new Stack<InventoryNode>();
+            stack.Push(root);
+            while (stack.Count > 0)
+            {
+                var n = stack.Pop();
+                if (n?.Data is InventoryItem item) yield return item;
+                if (n?.Nodes == null) continue;
+                foreach (var child in n.Nodes.Values) if (child != null) stack.Push(child);
+            }
+        }
+
+        public IEnumerable<(string name, InventoryType type, UUID id, bool canWear)> Inventory()
+        {
+            var found = new List<(string, InventoryType, UUID, bool)>();
+            foreach (var item in AllItems())
+            {
+                var wear = item.AssetType == AssetType.Clothing || item.AssetType == AssetType.Bodypart ||
+                           item.AssetType == AssetType.Object || item.AssetType == AssetType.Gesture;
+                found.Add((item.Name, item.InventoryType, item.UUID, wear));
+            }
+            return found;
+        }
+
+        // One field for residents and places, as Aurora has one Search.
+        public IEnumerable<(string name, string detail, string slurl)> Search(string term)
+        {
+            var found = new List<(string, string, string)>();
+            var dir = _client?.Directory;
+            if (dir == null || string.IsNullOrWhiteSpace(term)) return found;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await foreach (var p in dir.SearchPeopleAsync(term, _cts.Token))
+                        lock (found) found.Add(($"{p.FirstName} {p.LastName}".Trim(), p.Online ? "Online" : "Resident", ""));
+                    await foreach (var pl in dir.SearchPlacesAsync(
+                        DirectoryManager.DirFindFlags.People, ParcelCategory.None, term, null, UUID.Zero, _cts.Token))
+                        lock (found) found.Add((pl.Name, pl.SimName ?? "Place", $"secondlife://{pl.SimName}/128/128/25"));
+                }
+                catch { }
+            });
+            return found;
+        }
 
         public void Configure(string channel, string version, string versionId)
         {
@@ -238,6 +410,23 @@ namespace SplatViewer.Net
 
         public void Say(string text) => _client?.Self.Chat(text, 0, ChatType.Normal, false);
         public void Fly(bool on) => _client?.Self.Fly(on);
+
+        // Follow walks toward the person you picked, stopping a few metres short.
+        public void FollowTick()
+        {
+            if (_follow == UUID.Zero) return;
+            var t = AvatarState(_follow);
+            if (!t.HasValue) { _follow = UUID.Zero; return; }
+            var here = Position;
+            var to = new Vector3(t.Value.pos.X - here.X, 0f, t.Value.pos.Y - here.Y);
+            var flat = new UnityEngine.Vector2(to.X, to.Z);
+            if (flat.magnitude < 3f) { _follow = UUID.Zero; return; }
+            var m = _client?.Self.Movement;
+            if (m == null) return;
+            var heading = Mathf.Atan2(flat.x, flat.y);
+            m.UpdateFromHeading(heading, false);
+            m.SendUpdate(false);
+        }
 
         public void SendMovement(float heading, bool flying)
         {
