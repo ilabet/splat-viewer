@@ -29,9 +29,15 @@ namespace SplatViewer.World
         public int MaxAvatars = 64;
 
         // Second Life is Z-up, metres, right-handed; Unity is Y-up, metres, left-handed.
+        void OnDestroy() => PrimObjects.Clear();
+
         public static Vector3 ToUnity(SlVector3 sl) => new Vector3(-sl.X, sl.Z, -sl.Y);
 
         public ShapeBuilder Shapes;
+        public LodRings Lod;
+
+        // Every prim object in the world, so the LOD rings can walk them without a scene search.
+        public static readonly Dictionary<UUID, GameObject> PrimObjects = new();
 
         readonly Dictionary<UUID, GameObject> _prims = new();
         readonly Dictionary<UUID, GameObject> _avatars = new();
@@ -219,13 +225,28 @@ namespace SplatViewer.World
                     go.SetActive(true);
                     go.transform.SetParent(_root, false);
                     _prims[id] = go;
+                    PrimObjects[id] = go;
                     _primOrder.Enqueue(id);
                 }
                 var t = _prims[id].transform;
                 t.position = ToUnity(pos);
                 t.rotation = new Quaternion(-rot.X, rot.Z, -rot.Y, rot.W);
+
+                // The ring decides the detail; past the far ring the object is not drawn at all.
+                var ring = Lod != null ? Lod.Of(id) : Ring.Near;
+                if (ring == Ring.Culled)
+                {
+                    if (_prims[id].activeSelf) _prims[id].SetActive(false);
+                    continue;
+                }
+                if (!_prims[id].activeSelf) _prims[id].SetActive(true);
+                var shadow = ring == Ring.Far ? UnityEngine.Rendering.ShadowCastingMode.Off
+                                              : UnityEngine.Rendering.ShadowCastingMode.On;
+                var mr = _prims[id].GetComponent<MeshRenderer>();
+                if (mr && mr.shadowCastingMode != shadow) mr.shadowCastingMode = shadow;
+
                 // A prim with real geometry carries its size in the vertices; a box needs a scale.
-                var geo = Shapes != null ? Shapes.ForPrim(prim) : null;
+                var geo = Shapes != null ? Shapes.ForPrim(prim, ring) : null;
                 var filter = _prims[id].GetComponent<MeshFilter>();
                 if (geo?.Mesh != null)
                 {

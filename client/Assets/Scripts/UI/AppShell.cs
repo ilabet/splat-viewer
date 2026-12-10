@@ -32,6 +32,7 @@ namespace SplatViewer.UI
     {
         public IlSession Session;
         public Camera Viewer;
+        public SplatViewer.World.ViewerLighting Lighting;
 
         public Font Face;                       // one font for the whole shell
         public Color Ink = new Color(0.96f, 0.97f, 1f);
@@ -379,8 +380,10 @@ namespace SplatViewer.UI
         void BuildSettings()
         {
             Section("Graphics");
-            Toggle("Shadows", QualitySettings.shadows != ShadowQuality.Disable, on =>
-                QualitySettings.shadows = on ? ShadowQuality.HardOnly : ShadowQuality.Disable);
+            Row("Quality", Lighting != null ? Lighting.Level.ToString() : "Medium");
+            TextButton(_sheetBody, "Low", () => Lighting?.SetQuality(SplatViewer.World.Quality.Low), Dim, 28, 0f);
+            TextButton(_sheetBody, "Medium", () => Lighting?.SetQuality(SplatViewer.World.Quality.Medium), Accent, 28, 0f);
+            TextButton(_sheetBody, "High", () => Lighting?.SetQuality(SplatViewer.World.Quality.High), Dim, 28, 0f);
             Toggle("High quality textures", Session.HighQualityTextures, on => Session.HighQualityTextures = on);
 
             Section("Controls");

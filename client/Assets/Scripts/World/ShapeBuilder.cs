@@ -45,14 +45,14 @@ namespace SplatViewer.World
         // Cache: a prim's geometry rarely changes, so a sculpt or a mesh is built once.
         readonly Dictionary<string, PrimGeometry> _meshes = new();
         readonly Dictionary<UUID, ManagedImage> _sculpts = new();
-        readonly Dictionary<UUID, Mesh> _meshAssets = new();
+        readonly Dictionary<UUID, Mesh[]> _meshAssets = new();   // [0]=high, [1]=medium, [2]=low
         readonly HashSet<UUID> _askedSculpt = new();
         readonly HashSet<UUID> _askedMesh = new();
 
         public static Vector3 ToUnity(SlVector3 sl) => new Vector3(-sl.X, sl.Z, -sl.Y);
 
         // ---- prims: box, cylinder, sphere, torus, tube, ring, prism ---------------------------
-        public PrimGeometry ForPrim(Primitive prim)
+        public PrimGeometry ForPrim(Primitive prim, Ring ring = Ring.Near)
         {
             if (prim == null) return null;
             switch (prim.Type)
@@ -60,11 +60,11 @@ namespace SplatViewer.World
                 case PrimType.Sculpt:
                     return ForSculpt(prim);
                 case PrimType.Mesh:
-                    return ForMeshAsset(prim);
+                    return ForMeshAsset(prim, ring);
             }
             var key = PrimKey(prim);
             if (_meshes.TryGetValue(key, out var cached)) return cached;
-            var geo = BuildProfile(prim);
+            var geo = BuildProfile(prim, ring);
             _meshes[key] = geo;
             return geo;
         }
@@ -84,12 +84,15 @@ namespace SplatViewer.World
             return $"{p.ID}-{t}-{hole}-{begin}-{end}-{pathBegin}-{pathEnd}-{pathCurve}-{profileCurve}";
         }
 
-        PrimGeometry BuildProfile(Primitive prim)
+        PrimGeometry BuildProfile(Primitive prim, Ring ring)
         {
             var renderer = Renderer;
             if (renderer == null) return null;
+            var detail = ring == Ring.Near ? DetailLevel.High
+                       : ring == Ring.Mid ? DetailLevel.Medium
+                       : DetailLevel.Low;
             FacetedMesh faceted;
-            try { faceted = renderer.GenerateFacetedMesh(prim, DetailLevel.Medium); }
+            try { faceted = renderer.GenerateFacetedMesh(prim, detail); }
             catch { return null; }
             return FromFaceted(faceted);
         }
@@ -184,56 +187,77 @@ namespace SplatViewer.World
         }
 
         // ---- mesh assets ---------------------------------------------------------------------
-        PrimGeometry ForMeshAsset(Primitive prim)
+        // A mesh carries its own LODs: high, medium and low. Which one is drawn follows the ring.
+        PrimGeometry ForMeshAsset(Primitive prim, Ring ring)
         {
             var id = prim.Sculpt?.SculptTexture ?? UUID.Zero;
             if (id == UUID.Zero) return null;
-            if (_meshAssets.TryGetValue(id, out var mesh) && mesh != null)
-                return new PrimGeometry { Mesh = mesh };
+            if (_meshAssets.TryGetValue(id, out var lods) && lods != null)
+            {
+                var pick = ring switch
+                {
+                    Ring.Near => 0,
+                    Ring.Mid => 1,
+                    _ => 2,
+                };
+                var mesh = lods[Mathf.Clamp(pick, 0, lods.Length - 1)];
+                return mesh != null ? new PrimGeometry { Mesh = mesh } : null;
+            }
             if (_askedMesh.Add(id))
             {
                 _ = Task.Run(async () =>
                 {
                     var bytes = await Session.MeshAsset(id, CancellationToken.None);
-                    var built = MeshFromLLMesh(bytes);
+                    var built = MeshesFromLLMesh(bytes);
                     if (built != null) _meshAssets[id] = built;
                 });
             }
             return null;
         }
 
-        // LLMesh: a zlib'd OSD map with positions, normals and per-LOD indices.
-        static Mesh MeshFromLLMesh(byte[] bytes)
+        // LLMesh: a zlib'd OSD map with positions, normals and one triangle list per level.
+        static Mesh[] MeshesFromLLMesh(byte[] bytes)
         {
             if (bytes == null || bytes.Length == 0) return null;
             try
             {
                 var osd = LibreMetaverse.Helpers.DecompressOSD(bytes);
                 if (osd is not OSDMap root) return null;
-                var lod = root["high_lod"] as OSDMap ?? root["medium_lod"] as OSDMap ?? root["low_lod"] as OSDMap;
-                if (lod == null) return null;
-                var pos = lod["Position"] as OSDArray;
-                var idx = lod["TriangleList"] as OSDArray;
-                if (pos == null || idx == null) return null;
-
-                var verts = new Vector3[pos.Count];
-                for (int i = 0; i < pos.Count; i++)
+                var levels = new[] { "high_lod", "medium_lod", "low_lod", "lowest_lod" };
+                var meshes = new List<Mesh>();
+                Mesh last = null;
+                foreach (var name in levels)
                 {
-                    var p = (OSDArray)pos[i];
-                    verts[i] = ToUnity(new SlVector3((float)p[0].AsReal(), (float)p[1].AsReal(), (float)p[2].AsReal()));
+                    if (root[name] is not OSDMap lod) continue;
+                    var mesh = MeshFromLod(lod, name) ?? last;   // a missing level borrows the one above
+                    meshes.Add(mesh);
+                    if (mesh != null) last = mesh;
                 }
-                var tris = new int[idx.Count];
-                for (int i = 0; i < idx.Count; i++) tris[i] = idx[i].AsInteger();
-
-                var mesh = new Mesh { name = "mesh" };
-                if (verts.Length > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
-                mesh.vertices = verts;
-                mesh.triangles = tris;
-                mesh.RecalculateNormals();
-                mesh.RecalculateBounds();
-                return mesh;
+                return meshes.Count > 0 ? meshes.ToArray() : null;
             }
             catch { return null; }
+        }
+
+        static Mesh MeshFromLod(OSDMap lod, string name)
+        {
+            var pos = lod["Position"] as OSDArray;
+            var idx = lod["TriangleList"] as OSDArray;
+            if (pos == null || idx == null) return null;
+            var verts = new Vector3[pos.Count];
+            for (int i = 0; i < pos.Count; i++)
+            {
+                var p = (OSDArray)pos[i];
+                verts[i] = ToUnity(new SlVector3((float)p[0].AsReal(), (float)p[1].AsReal(), (float)p[2].AsReal()));
+            }
+            var tris = new int[idx.Count];
+            for (int i = 0; i < idx.Count; i++) tris[i] = idx[i].AsInteger();
+            var mesh = new Mesh { name = name };
+            if (verts.Length > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.vertices = verts;
+            mesh.triangles = tris;
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         // Forgets a mesh whose asset or sculpt changed.

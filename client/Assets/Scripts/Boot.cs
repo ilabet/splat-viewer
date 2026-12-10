@@ -67,15 +67,10 @@ namespace SplatViewer
             view.Textures = proxy;
             view.Viewer = cam;
 
-            var light = Object.FindAnyObjectByType<MobileLighting>();
-            if (light == null)
-            {
-                var sun = new GameObject("Sun").AddComponent<Light>();
-                sun.type = LightType.Directional;
-                sun.transform.rotation = Quaternion.Euler(50, -30, 0);
-                light = sun.gameObject.AddComponent<MobileLighting>();
-            }
-            light.Sun = light.GetComponent<Light>();
+            // Lighting: key, fill, rim, sky gradient and a grade - the IMVU look on a phone.
+            var light = Object.FindAnyObjectByType<ViewerLighting>();
+            if (light == null) light = new GameObject("Lighting").AddComponent<ViewerLighting>();
+            light.Level = Quality.Medium;
 
             // The shape builder: real prim geometry, sculpts and mesh assets.
             var shapes = Object.FindAnyObjectByType<SplatViewer.World.ShapeBuilder>();
@@ -85,6 +80,12 @@ namespace SplatViewer
             var worldView = Object.FindAnyObjectByType<SplatViewer.World.WorldView>();
             if (worldView != null) worldView.Shapes = shapes;
 
+            // Detail that falls off with distance: the viewer's LOD rings.
+            var lod = Object.FindAnyObjectByType<SplatViewer.World.LodRings>();
+            if (lod == null) lod = new GameObject("LOD").AddComponent<SplatViewer.World.LodRings>();
+            lod.Viewer = cam;
+            if (worldView != null) worldView.Lod = lod;
+
             // Avatars with their real bakes and proportions.
             var bodies = Object.FindAnyObjectByType<SplatViewer.Avatar.AvatarBodies>();
             if (bodies == null) bodies = new GameObject("AvatarBodies").AddComponent<SplatViewer.Avatar.AvatarBodies>();
@@ -93,10 +94,12 @@ namespace SplatViewer
             bodies.Viewer = cam;
 
             // The shell: Aurora's shape on a phone - dock, top bar, sheets over the world.
+            // The shell's Settings sheet changes the lighting level live.
             var shell = Object.FindAnyObjectByType<SplatViewer.UI.AppShell>();
             if (shell == null) shell = new GameObject("Shell").AddComponent<SplatViewer.UI.AppShell>();
             shell.Session = session;
             shell.Viewer = cam;
+            shell.Lighting = light;
 
             // The camera rig: fly where the finger points, with the avatar following.
             if (cam.GetComponent<ViewerInput>() == null) cam.gameObject.AddComponent<ViewerInput>();

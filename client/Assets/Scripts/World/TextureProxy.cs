@@ -39,6 +39,14 @@ namespace SplatViewer.World
             _ => 0,
         };
 
+        // The same sizes, asked for by the LOD ring system.
+        public static LodRing ToRing(Ring ring) => ring switch
+        {
+            Ring.Near => LodRing.Near,
+            Ring.Mid => LodRing.Mid,
+            _ => LodRing.Far,
+        };
+
         public void Request(string assetUrl, LodRing ring, Action<Texture2D> onReady)
         {
             var size = SizeFor(ring);

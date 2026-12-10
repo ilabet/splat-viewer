@@ -65,6 +65,37 @@ A prim whose sculpt or mesh has not arrived yet still draws as its base prim (or
 what the sim does too. Geometry is cached by a key of the prim's profile and path, so a prim that
 only changes its texture is never rebuilt.
 
+## Detail that falls off with distance
+
+`World/LodRings.cs` gives every object a ring, once every half second, and only touches objects that
+changed ring:
+
+| Ring | Distance | Prims | Mesh | Textures | Shadows |
+|---|---|---|---|---|---|
+| Near | 0-30 m | `DetailLevel.High` | `high_lod` | 512 px | cast |
+| Mid | 30-70 m | `DetailLevel.Medium` | `medium_lod` | 256 px | cast |
+| Far | 70-140 m | `DetailLevel.Low` | `low_lod` | 128 px | off |
+| Culled | >140 m | not drawn | - | - | - |
+
+Geometry is cached per prim and per level, so walking away and back costs nothing.
+
+## Lighting: the IMVU look
+
+`World/ViewerLighting.cs` replaces the old single-light setup with what actually makes a phone
+render look like IMVU rather than a demo:
+
+- **key, fill and rim** — a soft sun with contact shadows, a cool fill from the opposite side so
+  faces are never black, and a rim light behind the subject so figures separate from walls;
+- **a sky gradient** (trilight ambient: brighter overhead, warmer at the horizon, darker below)
+  instead of one flat ambient colour;
+- **a post grade** on the camera's URP volume: bloom on the bright parts, a warm-highlight /
+  cool-shadow split, a little contrast and saturation, and a light vignette;
+- **time of day**: the sun arcs with Second Life time and warms at the horizon; night is blue and
+  dim rather than black.
+
+Three levels, switchable in Settings › Graphics: **Low** (1 cascade, 16 m, no fill/rim/bloom),
+**Medium** (2 cascades, 24 m, fill, rim, bloom), **High** (4 cascades, 40 m, SMAA, stronger bloom).
+
 ## The shell
 
 The client is shaped like Aurora Viewer, rebuilt for a phone: one persistent world with sheets that
