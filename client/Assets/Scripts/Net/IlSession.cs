@@ -641,8 +641,35 @@ namespace SplatViewer.Net
             catch { return null; }
         }
 
+        // Sit on whatever is nearest, or stand up if already sitting.
+        public void SitOrStand()
+        {
+            try
+            {
+                if (_client.Self.SittingOn != 0) { _client.Self.Stand(); return; }
+                var me = Position;
+                var best = _client.Network.CurrentSim?.ObjectsPrimitives
+                    .Where(kv => kv.Value != null)
+                    .OrderBy(kv => (kv.Value.Position - me).Length())
+                    .FirstOrDefault();
+                if (best.HasValue && best.Value.Value != null) _client.Self.RequestSit(best.Value.Value.ID, Vector3.Zero);
+            }
+            catch { }
+        }
+
         public void Say(string text) => _client?.Self.Chat(text, 0, ChatType.Normal, false);
         public void Fly(bool on) => _client?.Self.Fly(on);
+
+        // A jump is a short press-and-release: true on the way up, false to land.
+        public void Jump()
+        {
+            try
+            {
+                _client.Self.Jump(true);
+                _ = Task.Delay(220).ContinueWith(_ => { try { _client.Self.Jump(false); } catch { } });
+            }
+            catch { }
+        }
 
         // Follow walks toward the person you picked, stopping a few metres short.
         public void FollowTick()

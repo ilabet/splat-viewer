@@ -74,6 +74,19 @@ bubbles (mine right, theirs left, timestamped), and carries the friends list —
 **IM** to open a thread and **Go** to follow someone who is online. Unread IMs raise a count on the
 dock button so a message is never missed while you are in the world.
 
+## Controls that actually move you
+
+The HUD is the thing you touch all day, so it is built like a game's, not like a menu:
+
+- **A floating stick** on the left. A drag anywhere on the lower-left grabs it, the knob follows the
+  thumb, and the offset steers: forward walks, sideways turns, past 85% runs. It hides with any sheet.
+- **An action pad** on the right: **Jump**, **Fly**, **Run**, **Sit** (sits on the nearest prim, or
+  stands up if already sitting).
+- The stick's output goes to the grid through `SendMovement(heading, flying, running)` every frame,
+  and a standstill sends a stop so the avatar does not slide.
+- The camera is **third person**: it chases the avatar at head height and the avatar moves underneath
+  it, which is what makes walking feel like walking rather than flying a camera.
+
 ## The messaging layer
 
 `UI/MessageCenter.cs` holds everything messaging shares between the world and the sheets:

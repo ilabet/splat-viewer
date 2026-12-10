@@ -99,7 +99,13 @@ namespace SplatViewer.Input
         public float FlySpeed = 9f;
         public float OrbitSensitivity = 0.18f;
 
-        public Vector2 Stick { get; private set; }
+        // The avatar actually moves: the rig sends these to the grid every frame, so a push on the
+        // stick walks your avatar the way a viewer does, instead of leaving it standing.
+        public Vector2 Stick { get; set; }
+        public bool Suspended;                  // true while a text field has the keyboard
+        public Func<float> Heading;             // the rig's own idea of which way is forward
+        public Action<float, bool, bool> Move;  // heading, flying, running - sent to the grid
+        public Action Jump;
         public bool Running { get; private set; }
         public bool Flying { get; set; }
         public AgentUpdate.ControlFlags Active => AgentUpdate.FromStick(Stick, Running, Flying);
@@ -120,9 +126,31 @@ namespace SplatViewer.Input
 
         void Update()
         {
-            if (UnityEngine.Input.touchCount > 0) ReadTouch();
-            else ReadMouse();
+            if (Suspended) { Stick = Vector2.zero; Running = false; return; }
+            // The shell's own stick wins when it has one; otherwise the screen is read here.
+            if (Stick.sqrMagnitude < 0.0001f)
+            {
+                if (UnityEngine.Input.touchCount > 0) ReadTouch();
+                else ReadMouse();
+            }
             if (HasTarget) WalkToTarget();
+            DriveAvatar();
+        }
+
+        // The stick (or a tap-to-walk target) becomes a movement update; a standstill is a stop, which
+        // tells the grid to zero the avatar's velocity rather than leaving it sliding.
+        void DriveAvatar()
+        {
+            if (Move == null) return;
+            var heading = Heading != null ? Heading() : (_cam ? _cam.transform.eulerAngles.y * Mathf.Deg2Rad : 0f);
+            var moving = Stick.sqrMagnitude > 0.0025f;
+            if (moving)
+            {
+                // The stick's y is forward: turning the heading by the stick's x steers.
+                var turn = Mathf.Atan2(Stick.x, Stick.y);
+                Move(heading + turn, Flying, Running && !HasTarget);
+            }
+            else Move(heading, Flying, false);
         }
 
         void ReadTouch()
@@ -169,6 +197,8 @@ namespace SplatViewer.Input
         void Tap(Vector2 screen)
         {
             if (!_cam) return;
+            if (UnityEngine.EventSystems.EventSystem.current != null &&
+                UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject()) return;  // the HUD got the tap
             var ray = _cam.ScreenPointToRay(screen);
             if (Physics.Raycast(ray, out var hit, 200f))
             {

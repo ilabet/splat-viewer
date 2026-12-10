@@ -34,6 +34,7 @@ namespace SplatViewer.UI
         public IlSession Session;
         public Camera Viewer;
         public SplatViewer.World.ViewerLighting Lighting;
+        public Transform FollowTarget;      // the camera, which the view chases
 
         public Font Face;                       // one font for the whole shell
         public Color Ink = new Color(0.96f, 0.97f, 1f);
@@ -136,6 +137,118 @@ namespace SplatViewer.UI
             br.gameObject.SetActive(false);
         }
 
+        // ---- the touch controls ---------------------------------------------------------------
+        // A floating stick on the left and an action pad on the right, drawn over the world but
+        // under the sheets. A drag anywhere on the left half grabs the stick; the pad sends Jump,
+        // Fly, Run and Sit through the session.
+        RectTransform _stickBase, _stickKnob;
+        Vector2 _stickHome;
+        int _stickFinger = -1;
+        bool _run, _fly;
+
+        public void BuildControls(SplatViewer.Input.ViewerInput rig)
+        {
+            _rig = rig;
+            var baseGo = new GameObject("Stick", typeof(RectTransform), typeof(Image));
+            baseGo.transform.SetParent(_canvas.transform, false);
+            _stickBase = baseGo.GetComponent<RectTransform>();
+            _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(0f, 0f);
+            _stickBase.sizeDelta = new Vector2(320f, 320f);
+            _stickBase.anchoredPosition = new Vector2(230f, 400f);
+            baseGo.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.10f);
+            baseGo.GetComponent<Image>().raycastTarget = false;
+
+            var knob = new GameObject("knob", typeof(RectTransform), typeof(Image));
+            knob.transform.SetParent(baseGo.transform, false);
+            _stickKnob = knob.GetComponent<RectTransform>();
+            _stickKnob.anchorMin = _stickKnob.anchorMax = new Vector2(0.5f, 0.5f);
+            _stickKnob.sizeDelta = new Vector2(140f, 140f);
+            knob.GetComponent<Image>().color = new Color(Accent.r, Accent.g, Accent.b, 0.55f);
+            knob.GetComponent<Image>().raycastTarget = false;
+            _stickHome = _stickBase.anchoredPosition;
+            _controls.Add(baseGo);
+
+            // Jump on the pad's centre, Fly and Run above and below it.
+            PadButton("Jump", new Vector2(-230f, 430f), () => _rig?.Jump?.Invoke(), 150f);
+            PadButton("Fly", new Vector2(-230f, 600f), () =>
+            {
+                _fly = !_fly;
+                Session?.Fly(_fly);
+                if (_rig != null) _rig.Flying = _fly;
+            }, 120f);
+            PadButton("Run", new Vector2(-390f, 300f), () => _run = !_run, 110f);
+            PadButton("Sit", new Vector2(-230f, 260f), () => Session?.SitOrStand(), 110f);
+        }
+
+        SplatViewer.Input.ViewerInput _rig;
+
+        void PadButton(string label, Vector2 at, Action click, float size)
+        {
+            var go = new GameObject("pad " + label, typeof(RectTransform), typeof(Image), typeof(Button));
+            go.transform.SetParent(_canvas.transform, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = new Vector2(1f, 0f);
+            rt.sizeDelta = new Vector2(size, size);
+            rt.anchoredPosition = at;
+            go.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.14f);
+            var t = Label(go.transform, "label", label, 30, Ink, TextAnchor.MiddleCenter);
+            var tr = t.rectTransform;
+            tr.anchorMin = Vector2.zero; tr.anchorMax = Vector2.one;
+            tr.offsetMin = Vector2.zero; tr.offsetMax = Vector2.zero;
+            go.GetComponent<Button>().onClick.AddListener(() => click());
+            _controls.Add(go);
+        }
+
+        // Touches are read here rather than by an EventSystem so a drag on the world never fights the
+        // sheets: the stick only listens on the left half and only while no sheet is open.
+        void UpdateStick()
+        {
+            if (_stickBase == null || _rig == null) return;
+            if (Open != Sheet.None) { SetStick(Vector2.zero); return; }
+
+            if (UnityEngine.Input.touchCount == 0) { _stickFinger = -1; SetStick(Vector2.zero); return; }
+            for (int i = 0; i < UnityEngine.Input.touchCount; i++)
+            {
+                var t = UnityEngine.Input.GetTouch(i);
+                var leftHalf = t.position.x < Screen.width * 0.45f && t.position.y < Screen.height * 0.55f;
+                if (t.phase == TouchPhase.Began && _stickFinger < 0 && leftHalf)
+                {
+                    _stickFinger = t.fingerId;
+                    var local = new Vector2(t.position.x / Screen.width, t.position.y / Screen.height);
+                    _stickBase.anchorMin = _stickBase.anchorMax = local;
+                    _stickBase.anchoredPosition = Vector2.zero;
+                    _stickBase.sizeDelta = new Vector2(320f, 320f);
+                }
+                if (t.fingerId != _stickFinger) continue;
+                var delta = t.position - new Vector2(_stickBase.position.x, _stickBase.position.y);
+                var r = 120f * (_canvas != null ? _canvas.scaleFactor : 1f);
+                var v = Vector2.ClampMagnitude(delta / r, 1f);
+                SetStick(v);
+                if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled)
+                {
+                    _stickFinger = -1;
+                    SetStick(Vector2.zero);
+                    _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(0f, 0f);
+                    _stickBase.anchoredPosition = _stickHome;
+                }
+            }
+        }
+
+        // The stick and the action pad belong to the world, not to a sheet.
+        readonly List<GameObject> _controls = new List<GameObject>();
+
+        void SetControlsVisible(bool on)
+        {
+            foreach (var g in _controls) if (g) g.SetActive(on);
+            if (!on) SetStick(Vector2.zero);
+        }
+
+        void SetStick(Vector2 v)
+        {
+            if (_rig != null) _rig.Stick = v;   // the rig sends it; see ViewerInput.Stick
+            if (_stickKnob != null) _stickKnob.anchoredPosition = v * 90f;
+        }
+
         void BuildDock()
         {
             _dock = Panel(_canvas.transform, "Dock", BarTint);
@@ -228,6 +341,7 @@ namespace SplatViewer.UI
             if (sheet == Sheet.None) { Close(); return; }
             _sheet.gameObject.SetActive(true);
             _dock.SetActive(false);
+            SetControlsVisible(false);
             _title.text = sheet.ToString();
             Refresh(true);
         }
@@ -237,6 +351,7 @@ namespace SplatViewer.UI
             Open = Sheet.None;
             _sheet.gameObject.SetActive(false);
             _dock.SetActive(true);
+            SetControlsVisible(true);
             Clear();
         }
 
@@ -247,15 +362,27 @@ namespace SplatViewer.UI
 
         void Update()
         {
+            UpdateStick();
             if (Session == null) return;
             var p = Session.Position;
             _where.text = $"{Session.RegionName}\n{p.X:0}, {p.Y:0}, {p.Z:0}";
+            FollowCamera();
             if (Time.time >= _nextRefresh)
             {
                 _nextRefresh = Time.time + 2f;
                 _status.text = $"{Session.Avatars().Count()} here";
                 if (Open != Sheet.None) Refresh(false);
             }
+        }
+
+        // Third person: the camera keeps its distance and angle, the avatar moves underneath it.
+        void FollowCamera()
+        {
+            if (FollowTarget == null) return;
+            var me = Session.Position;
+            var feet = new Vector3(-me.X, me.Z, -me.Y);
+            var want = feet + Vector3.up * 2.2f;
+            FollowTarget.position = Vector3.Lerp(FollowTarget.position, want, 8f * Time.deltaTime);
         }
 
         // A sheet that is open refreshes in place; the list of rows is rebuilt only when it is stale.

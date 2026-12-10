@@ -114,12 +114,21 @@ namespace SplatViewer
             banner.Shell = shell;
             banner.Face = shell.Face;
 
-            // The camera rig: fly where the finger points, with the avatar following.
-            if (cam.GetComponent<ViewerInput>() == null) cam.gameObject.AddComponent<ViewerInput>();
+            // The camera rig: the stick walks the avatar and the camera follows it, third-person.
+            var rig = cam.GetComponent<ViewerInput>();
+            if (rig == null) rig = cam.gameObject.AddComponent<ViewerInput>();
+            rig.Heading = () => cam.transform.eulerAngles.y * Mathf.Deg2Rad;
+            rig.Move = (heading, flying, running) => session.SendMovement(heading, flying, running);
+            rig.Jump = () => session.Jump();
 
-            // Put the camera at the avatar, looking along the region.
+            // The touch controls live in the shell so they share its canvas and its sheet state.
+            shell.BuildControls(rig);
+            shell.FollowTarget = cam.transform;
+
+            // Put the camera behind the avatar, looking along the region.
             var me = session.Position;
-            cam.transform.position = new Vector3(-me.X, me.Z + 1.7f, -me.Y);
+            cam.transform.position = new Vector3(-me.X, me.Z + 2.2f, -me.Y);
+            cam.transform.rotation = Quaternion.Euler(12f, 0f, 0f);
         }
     }
 }
