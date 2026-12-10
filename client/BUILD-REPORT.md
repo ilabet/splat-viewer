@@ -1,49 +1,71 @@
 # Splat Viewer — build report
 
-Unity 6 drives this project now: I ran the installed editor in batch mode, it compiled the
-project, generated the URP settings, and finished clean. **0 compiler errors.**
+Splat Viewer is a mobile viewer for the Second Life grid: Unity 6.5 + URP, LibreMetaverse for the
+protocol, the Social Splat HUD built in. This file records what a build needs and what has been
+verified, so the next person does not have to rediscover it.
 
-```
-Unity 6000.5.1f1  →  exit 0
-Splat Viewer: project ready. Build with Splat Viewer > Build Android APK.
-```
+## Building
 
-## What was wrong, and what I changed
-
-| Problem | Cause | Fix |
-|---|---|---|
-| 36 errors in `com.unity.inputsystem` | Input System 1.11/1.14/1.15 all use `TreeViewItem`, `GetInstanceID`, `InstanceIDToObject`, which Unity **6.5 (6000.5)** removed | Dropped the Input System package; touch input is read with `UnityEngine.Input` and uGUI instead |
-| `TMPro` not found | TextMeshPro is not a dependency in this project | `LoginScreen.cs` uses uGUI `Text` / `InputField` |
-| `LodGroup` not found | Typo — the Unity type is `LODGroup` | Fixed in `WorldStreamer.cs` |
-| `UnityWebRequest` not found | Built-in module not enabled | Added `com.unity.modules.unitywebrequest` |
-| `ShadowResolution` ambiguous | URP has one of the same name | Qualified as `UnityEngine.ShadowResolution` |
-| `activeColorSpace` read-only | Wrong API | `PlayerSettings.colorSpace` |
-| `NamedBuildTarget` / `BuildTarget.Editor` | Missing `using UnityEditor.Build`; no `Editor` member | Fixed both editor scripts |
-| **LibreMetaverse `CS1705`** | The NuGet DLL is built for **.NET 8**; Unity's Mono is .NET Standard 2.1 and cannot reference it | Rebuilt it as a netstandard2.1 assembly (`LibreMetaverseUnity.dll`) and hid the protocol behind `Net/IlSession.cs` |
-
-## The new structure
-
-```
-client/Assets/Scripts/
-  Net/SlSession.cs        login flow; compiles with or without the protocol library
-  Net/IlSession.cs        the only file that touches LibreMetaverse, behind #if SPLAT_LIBREMETAVERSE
-  Net/GatewayClient.cs    token handshake with the gateway
-  World/TextureProxy.cs   SPTX textures from /tex, 4 uploads per frame
-  World/WorldStreamer.cs  LOD rings 0–32 / 32–96 / 96–128 m
-  World/MobileLighting.cs one sun, 2-cascade 24 m shadows, fog at 120 m
-  UI/LoginScreen.cs       ToS gate, version, disclaimer, password never stored
-  UI/SplatScreen.cs       540×960 page on the HUD's phone skin
-  Editor/ProjectSetup.cs  URP asset, quality, build settings — runs itself on first open
-  Editor/BuildAndroid.cs  IL2CPP / ARM64, Vulkan+GLES3, fresh viewer id per build
-Assets/Scenes/Login.unity  wired: LoginScreen on a Login object
-Assets/Scenes/World.unity  wired: camera+ViewerInput, Sun+MobileLighting, World, HudScreen
+```sh
+sh ci/fetch-libremetaverse.sh          # the protocol stack into Assets/Plugins/libremetaverse
+Unity -batchmode -quit -projectPath client -executeMethod SplatViewer.Editor.BuildAndroid.Build
 ```
 
-## Still open
+The APK lands in `client/Build/Android/`. `SplatViewer.Editor.BuildAndroid` sets the Android player
+(IL2CPP, ARM64, Vulkan + GLES3, Linear colour, no managed stripping), stamps a fresh viewer
+identifier for the release, and writes the report you are reading.
 
-- **The protocol library is stubbed out.** `LibreMetaverseUnity.dll` is in `Assets/Plugins/libremetaverse`
-  but Unity did not expose it to the assembly, so `IlSession` compiled its stub. Login runs the gateway
-  handshake and then reports "no protocol library in this build". Next step is getting the plugin
-  imported correctly (or moving the protocol client to a native plugin).
-- **No APK yet.** Android Build Support is installed; the build needs the plugin fix above plus a keystore.
-- Proxy ships RGBA8, not ASTC — VRAM scales with resolution only.
+## The protocol stack, and why it is shaped this way
+
+`Net/IlSession.cs` is the only file that talks to LibreMetaverse. Everything below is what it took to
+make that file compile and link in a Unity player.
+
+- **The `net481` build of LibreMetaverse is the one used.** `netstandard2.1` references
+  `Microsoft.Extensions.Logging.Abstractions` 10, which Unity's netstandard 2.1 profile (8.0) refuses
+  with CS1705. The `net481` build has the same API and loads in Unity's Mono.
+- **Its dependencies ship beside it, all as .NET 8 builds.** Unity's Mono has none of the
+  `Microsoft.Extensions.*` stack, so the `netstandard2.0` builds of logging, DI, object pool,
+  configuration, `System.Text.Json`, `System.Text.Encodings.Web`, `System.Threading.Channels`,
+  `System.Threading.RateLimiting`, `System.Collections.Immutable`, `System.Memory`, `System.Buffers`,
+  `System.IO.Pipelines`, `System.Diagnostics.DiagnosticSource`, `zlib.net`, `Pfim`,
+  `OggVorbisEncoder`, `MessagePack`, `CoreJ2K` are in `Assets/Plugins/libremetaverse/`.
+  IL2CPP compiles against Unity's 8.0-era profile, so a 10.x assembly beside it fails with
+  "Missing References for System.Text.Json, Version=8.0.0.0". Versions must stay at 8.x.
+- **`System.Net.Http.WinHttpHandler` is a real stand-in, not an empty one.** The protocol build
+  assigns a `WinHttpHandler` to an `HttpMessageHandler`, so the type has to exist and derive from
+  `HttpMessageHandler` or IL2CPP stops with `incompatible pointer types assigning to
+  'HttpMessageHandler *' from 'WinHttpHandler *'`. On Android it throws
+  `PlatformNotSupportedException` and is never reached. Source: `client/tools/WinHttpStub.cs`.
+- **Managed stripping is off** (`ManagedStrippingLevel.Disabled`). The linker resolves assemblies by
+  simple name and cannot see into the plugin folder's dependency closure; with stripping on it fails
+  on `System.Numerics`, `System.Threading.RateLimiting` and then each assembly after that.
+- `ci/fetch-libremetaverse.sh` reproduces the whole folder from NuGet, including the stub build.
+
+## Verified builds
+
+| Date | Result | APK | Notes |
+| --- | --- | --- | --- |
+| 2026-12-10 00:33 | `Build Finished, Result: Success.` | `SplatViewer-1.0-20261210.apk`, 43.5 MB | First build carrying the real protocol stack. `online.socialsplat.viewer`, versionCode 20, minSdk 26, targetSdk 34, debug-signed (V2). Checked with `aapt2 dump badging` and `apksigner verify`. Copy at the repo root: `SplatViewer-1.0-protocol.apk`. |
+
+The earlier 29.7 MB APK compiled and installed but could not log in: the LibreMetaverse assemblies
+had been dropped in as placeholders.
+
+## What the app does today
+
+`Login` scene: name, password, ToS checkbox, sign in. The password goes only to Linden Lab's login
+server, from the phone; it is never stored and never sent to the gateway (Policy 2.e).
+
+After a successful sign-in `Boot` loads the `World` scene and hands it the live session:
+
+- the region floor, so the viewer never shows the void;
+- every avatar in the sim as a name-tagged figure, name tag hidden beyond 40 m;
+- every primitive as a textured box, textures fetched through the gateway's `/tex` proxy;
+- a chat log (local chat, alerts, teleport progress), a say box, a teleport box (`Region/x/y/z`);
+- your position streamed to the grid at 10 Hz, heading from the camera.
+
+## Not yet in this build
+
+- Sculpted and mesh prims render as boxes; terrain height is flat.
+- Avatar appearance, attachments and animations are not fetched (figures are capsules).
+- Chat is local only; no IM, friends, inventory or map windows.
+- Textures are RGBA8 from the proxy: no ASTC, so VRAM drops with resolution only.

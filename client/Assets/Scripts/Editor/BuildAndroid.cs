@@ -83,6 +83,11 @@ namespace SplatViewer.Editor
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
             PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevel34;
+            // No stripping: the protocol stack resolves framework assemblies (System.Numerics,
+            // System.Threading.Channels) by simple name, and the linker cannot resolve what it may
+            // not see. A viewer ships a few MB larger and works.
+            PlayerSettings.SetManagedStrippingLevel(NamedBuildTarget.Android, UnityEditor.ManagedStrippingLevel.Disabled);
+            PlayerSettings.SetApiCompatibilityLevel(NamedBuildTarget.Android, ApiCompatibilityLevel.NET_Standard_2_0);
             PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.graphicsJobs = false;             // IL2CPP + Linear, but no multithreaded graphics
             PlayerSettings.MTRendering = true;

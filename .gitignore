@@ -13,7 +13,8 @@ client/Assets/**/*.meta.orig
 **/bin/
 **/obj/
 
-# LibreMetaverse DLLs are published from api/ into the Unity project, not committed:
-#   dotnet publish -c Release -o ../client/Assets/Plugins/libremetaverse
+# LibreMetaverse DLLs are fetched into the Unity project, not committed:
+#   sh ci/fetch-libremetaverse.sh
 client/Assets/Plugins/libremetaverse/*.dll
 client/Assets/Plugins/libremetaverse/**/*.dll
+client/Build/

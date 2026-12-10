@@ -79,14 +79,26 @@ machine that builds it, and signing keys that are yours alone.
 
 ## Unity project state (6000.5.1f1)
 
-The project compiles clean in Unity 6.5 (see `client/BUILD-REPORT.md`). Two things differ from the
-first sketch, both forced by the engine version:
+The project compiles clean in Unity 6.5 and builds an installable APK (see `client/BUILD-REPORT.md`).
+
+```sh
+sh ci/fetch-libremetaverse.sh                      # LibreMetaverse DLLs into Assets/Plugins
+Unity -batchmode -quit -projectPath client -executeMethod SplatViewer.Editor.BuildAndroid.Build
+```
 
 - **No Input System package.** Unity 6000.5 removed the `TreeViewItem`/`InstanceID` APIs that every
   published Input System version still uses, so the package does not compile. Touch is read with
   `UnityEngine.Input` and uGUI.
-- **LibreMetaverse sits behind a bridge.** The NuGet build targets .NET 8, which Unity's .NET
-  Standard 2.1 profile cannot reference. `Net/IlSession.cs` is the only file that talks to the
-  protocol library, and it compiles a stub when the plugin is absent, so the rest of the viewer
-  builds and runs without it.
+- **LibreMetaverse uses its net481 build.** The netstandard2.1 build references
+  `Microsoft.Extensions.Logging.Abstractions` 10, which Unity's netstandard 2.1 profile (8.0) refuses
+  with CS1705; the net481 build has the same API and loads in Unity's Mono.
+- **The login screen builds its own widgets** when the scene has none, so the app is usable straight
+  from a fresh scene.
+
+### What the app does today
+
+`Login` scene: name, password, ToS, sign in (password goes only to Linden Lab). `Boot` then loads
+`World`, which shows the region floor, every avatar in the sim as a name-tagged figure, every
+primitive as a textured box, a chat line list, a say box and a teleport box (`Region/x/y/z`), and
+streams your position to the grid at 10 Hz.
 

@@ -1,0 +1,88 @@
+// Splat Viewer - takes the app from the login screen into the world.
+//
+// It is on the Login object, so the first scene has it. When the sign-in succeeds it loads the World
+// scene, finds the viewer camera and wires the live session to it (WorldView, TextureProxy, camera
+// rig). The session itself lives in PlayerSession, which survives the scene load.
+using System.Threading.Tasks;
+using SplatViewer.Net;
+using SplatViewer.Input;
+using SplatViewer.UI;
+using SplatViewer.World;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SplatViewer
+{
+    public sealed class Boot : MonoBehaviour
+    {
+        public string WorldScene = "World";
+        public int WorldBuildIndex = 1;
+
+        LoginScreen _login;
+
+        void Awake()
+        {
+            _login = GetComponent<LoginScreen>();
+            if (_login == null) _login = gameObject.AddComponent<LoginScreen>();
+            _login.OnLoggedIn = OnLoggedIn;
+            _login.OnError = msg => Debug.LogWarning("Splat Viewer: " + msg);
+        }
+
+        void OnLoggedIn(LoginResult result)
+        {
+            Debug.Log($"Splat Viewer: in world as {result.Avatar} in {result.RegionName}");
+            // Give the login screen a moment to show "In world as ..." before the world appears.
+            _ = EnterWorld();
+        }
+
+        async Task EnterWorld()
+        {
+            await Task.Delay(600);
+            var load = SceneManager.LoadSceneAsync(WorldBuildIndex);
+            if (load == null) { Debug.LogError($"Splat Viewer: {WorldScene} scene is not in the build."); return; }
+            load.completed += _ => WireWorld();
+        }
+
+        // The World scene has the camera, the sun and the HUD; this hands it the live session.
+        void WireWorld()
+        {
+            var session = PlayerSession.Current?.Client;
+            if (session == null) { Debug.LogError("Splat Viewer: no session to give the world."); return; }
+
+            var cam = Camera.main;
+            if (cam == null)
+            {
+                var go = new GameObject("Main Camera") { tag = "MainCamera" };
+                cam = go.AddComponent<Camera>();
+                go.AddComponent<AudioListener>();
+                go.transform.position = new Vector3(128, 3, 128);
+            }
+
+            var proxy = Object.FindAnyObjectByType<TextureProxy>();
+            if (proxy == null) proxy = cam.gameObject.AddComponent<TextureProxy>();
+
+            var view = Object.FindAnyObjectByType<WorldView>();
+            if (view == null) view = new GameObject("WorldView").AddComponent<WorldView>();
+            view.Session = session;
+            view.Textures = proxy;
+            view.Viewer = cam;
+
+            var light = Object.FindAnyObjectByType<MobileLighting>();
+            if (light == null)
+            {
+                var sun = new GameObject("Sun").AddComponent<Light>();
+                sun.type = LightType.Directional;
+                sun.transform.rotation = Quaternion.Euler(50, -30, 0);
+                light = sun.gameObject.AddComponent<MobileLighting>();
+            }
+            light.Sun = light.GetComponent<Light>();
+
+            // The camera rig: fly where the finger points, with the avatar following.
+            if (cam.GetComponent<ViewerInput>() == null) cam.gameObject.AddComponent<ViewerInput>();
+
+            // Put the camera at the avatar, looking along the region.
+            var me = session.Position;
+            cam.transform.position = new Vector3(-me.X, me.Z + 1.7f, -me.Y);
+        }
+    }
+}

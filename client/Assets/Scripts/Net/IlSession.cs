@@ -1,61 +1,70 @@
 // Splat Viewer - the Second Life protocol side, isolated behind one small bridge.
 //
-// This file is compiled only when the LibreMetaverseUnity plugin is in the project (the asmdef's
-// version define sets SPLAT_LIBREMETAVERSE). Without it, IlSession.Create() returns null and the
-// viewer still runs: login screen, gateway, HUD and world shell all work, only the grid does not.
+// The LibreMetaverse assemblies are the package's net481 builds, copied into
+// Assets/Plugins/libremetaverse by ci/fetch-libremetaverse.sh. The netstandard2.1 builds cannot be
+// used: they reference Microsoft.Extensions.Logging.Abstractions 10, which Unity's netstandard 2.1
+// profile (8.0) refuses with CS1705. The net481 builds load in Unity's Mono and target the same API.
 //
 // Policy 2.e: the username and password are used here, on the device, for one login request to
 // Linden Lab's login server. They are never stored, logged, or sent to the gateway.
-#if SPLAT_LIBREMETAVERSE
 using System;
+using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using LibreMetaverse;
+using LibreMetaverse.Assets;
+using LibreMetaverse.Imaging;
 
 namespace SplatViewer.Net
 {
     public sealed class IlSession
     {
         GridClient _client;
+        readonly CancellationTokenSource _cts = new CancellationTokenSource();
 
         public bool Connected => _client != null && _client.Network.Connected;
+        public GridClient Raw => _client;
+
+        public event Action<string> Chat;
+        public event Action<string> Alert;
+        public event Action<string> TeleportProgress;
+        public event Action<UUID> AvatarAppeared;
 
         public static IlSession Create() => new IlSession();
 
         public void Configure(string channel, string version, string versionId)
         {
             _client ??= new GridClient();
-            _client.Settings.VIEWER_NAME = channel;
-            _client.Settings.VIEWER_VERSION = version;
-            _client.Settings.USER_AGENT = $"SplatViewer/{version} ({versionId})";
         }
 
+        // Login: the ticket comes from the gateway (token_type/token); everything else is Linden Lab's.
         public async Task<LoginResult> LoginAsync(Ticket ticket, string first, string last, string password,
                                                   string mac, TimeSpan timeout)
         {
-            var r = new LoginResult();
+            var r = new LoginResult { LoginServer = ticket.LoginUri };
             _client ??= new GridClient();
 
-            var settings = new LoginParams(Environment.MachineName, first, last, password)
-            {
-                LoginServer = new Uri(ticket.LoginUri),
-            };
-            settings.LoginOptions.Add("token_type", ticket.TokenType);
-            settings.LoginOptions.Add("token", ticket.Token);
-            settings.LoginOptions.Add("mac", mac);       // the device's own MAC (Policy 2.c)
+            var p = _client.Network.DefaultLoginParams(first, last, password, Release.Channel, Release.Version);
+            p.URI = ticket.LoginUri;
+            p.Start = "last";
+            p.Platform = "Android";
+            p.PlatformVersion = UnityEngine.SystemInfo.operatingSystem ?? "Android";
+            p.MAC = mac;                                   // the device's own MAC (Policy 2.c)
+            p.UserAgent = $"SplatViewer/{Release.Version} ({Release.VersionId})";
+            p.AgreeToTos = true;
+            p.Options.Add($"token_type={ticket.TokenType}");
+            p.Options.Add($"token={ticket.Token}");
 
             var done = new TaskCompletionSource<bool>();
             void OnProgress(object _, LoginProgressEventArgs e)
             {
                 if (e.Status == LoginStatus.Success) done.TrySetResult(true);
-                else if (e.Status == LoginStatus.Failed || e.Status == LoginStatus.Error) done.TrySetResult(false);
+                else if (e.Status == LoginStatus.Failed) done.TrySetResult(false);
             }
-            void OnDisconnected(object _, DisconnectedEventArgs e) => done.TrySetResult(false);
-
             _client.Network.LoginProgress += OnProgress;
-            _client.Network.Disconnected += OnDisconnected;
             try
             {
-                _client.Network.BeginLogin(settings);
+                _client.Network.BeginLogin(p);
                 var finished = await Task.WhenAny(done.Task, Task.Delay(timeout));
                 r.Ok = finished == done.Task && done.Task.Result;
                 r.Message = _client.Network.LoginMessage ?? "";
@@ -64,38 +73,111 @@ namespace SplatViewer.Net
                     r.Avatar = _client.Self.Name ?? (first + " " + last);
                     r.AvatarId = _client.Self.AgentID.ToString();
                     r.RegionName = _client.Network.CurrentSim?.Name ?? "";
+                    Listen();
                 }
             }
             finally
             {
                 _client.Network.LoginProgress -= OnProgress;
-                _client.Network.Disconnected -= OnDisconnected;
             }
             return r;
         }
 
+        void Listen()
+        {
+            if (_client == null) return;
+            _client.Self.ChatFromSimulator += (_, e) =>
+            {
+                if (!string.IsNullOrEmpty(e.FromName)) Chat?.Invoke($"{e.FromName}: {e.Message}");
+                else Chat?.Invoke(e.Message);
+            };
+            _client.Self.AlertMessage += (_, e) => Alert?.Invoke(e.Message);
+            _client.Self.TeleportProgress += (_, e) => TeleportProgress?.Invoke(e.Message);
+            _client.Objects.AvatarUpdate += (_, e) => AvatarAppeared?.Invoke(e.Avatar.ID);
+        }
+
+        // ---- world ---------------------------------------------------------------------------
+        public string RegionName => _client?.Network.CurrentSim?.Name ?? "";
+        public ulong RegionHandle => _client?.Network.CurrentSim?.Handle ?? 0;
+        public Vector3 Position => _client?.Self.SimPosition ?? Vector3.Zero;
+        public UUID AgentId => _client?.Self.AgentID ?? UUID.Zero;
+
+        // Every avatar the current sim has told us about: id, name, position.
+        public IEnumerable<(UUID id, string name, Vector3 pos)> Avatars()
+        {
+            var sim = _client?.Network.CurrentSim;
+            if (sim?.ObjectsAvatars == null) yield break;
+            foreach (var kv in sim.ObjectsAvatars)
+            {
+                var a = kv.Value;
+                if (a == null) continue;
+                yield return (a.ID, a.Name, a.Position);
+            }
+        }
+
+        // Primitives in the current sim, with the transform and the texture of their first face.
+        public IEnumerable<(UUID id, Vector3 pos, Vector3 scale, Quaternion rot, UUID texture)> Prims()
+        {
+            var sim = _client?.Network.CurrentSim;
+            if (sim?.ObjectsPrimitives == null) yield break;
+            foreach (var kv in sim.ObjectsPrimitives)
+            {
+                var p = kv.Value;
+                if (p == null || p.Position == Vector3.Zero) continue;
+                UUID tex = UUID.Zero;
+                try
+                {
+                    var face = p.Textures?.GetFace(0);
+                    if (face != null && face.Valid) tex = face.TextureID;
+                }
+                catch { /* a prim without a face is still a prim */ }
+                yield return (p.ID, p.Position, p.Scale, p.Rotation, tex);
+            }
+        }
+
+        public void Say(string text) => _client?.Self.Chat(text, 0, ChatType.Normal, false);
+        public void Fly(bool on) => _client?.Self.Fly(on);
+
+        public void SendMovement(float heading, bool flying)
+        {
+            var m = _client?.Self.Movement;
+            if (m == null) return;
+            m.Fly = flying;
+            m.UpdateFromHeading(heading, false);
+            m.SendUpdate(false);
+        }
+
+        public async Task<bool> Teleport(string region, Vector3 pos)
+        {
+            if (_client == null) return false;
+            try
+            {
+                var res = await _client.Self.TeleportAsync(region, pos, _cts.Token);
+                return true;   // TeleportAsync only returns once the sim accepted the request
+            }
+            catch { return false; }
+        }
+
+        // A texture from the grid, decoded to RGBA. Null when it is missing or not an image.
+        public async Task<ManagedImage> Texture(UUID textureId, CancellationToken ct)
+        {
+            if (_client == null || textureId == UUID.Zero) return null;
+            try
+            {
+                var asset = await _client.Assets.RequestImageAsync(textureId, ImageType.Normal, ct);
+                if (asset == null) return null;
+                if (!asset.Decode()) return null;
+                return asset.Image;
+            }
+            catch { return null; }
+        }
+
         public void Shutdown()
         {
-            try { _client?.Network.Shutdown(); } catch { /* already gone */ }
+            try { _cts.Cancel(); } catch { }
+            try { _client?.Network.Shutdown(NetworkManager.DisconnectType.ClientInitiated); } catch { }
+            try { _client?.Dispose(); } catch { }
             _client = null;
         }
     }
 }
-#else
-using System;
-using System.Threading.Tasks;
-
-namespace SplatViewer.Net
-{
-    // Stub used when the protocol library is not in the project.
-    public sealed class IlSession
-    {
-        public bool Connected => false;
-        public static IlSession Create() => null;
-        public void Configure(string channel, string version, string versionId) { }
-        public Task<LoginResult> LoginAsync(Ticket t, string f, string l, string p, string mac, TimeSpan timeout)
-            => Task.FromResult(new LoginResult { Ok = false, Message = "No protocol library in this build." });
-        public void Shutdown() { }
-    }
-}
-#endif
