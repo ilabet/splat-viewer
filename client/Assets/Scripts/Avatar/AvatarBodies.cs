@@ -19,6 +19,7 @@ using SplatViewer.World;
 using Vector3 = UnityEngine.Vector3;
 using Vector2 = UnityEngine.Vector2;
 using Material = UnityEngine.Material;
+using Quaternion = UnityEngine.Quaternion;
 using UUID = LibreMetaverse.UUID;
 using SlVector3 = LibreMetaverse.Vector3;
 using TextureEntryFace = LibreMetaverse.Primitive.TextureEntryFace;
@@ -46,12 +47,12 @@ namespace SplatViewer.Avatar
         // The body regions the viewer maps to its body parts. Each is one baked texture on a face.
         public static readonly (AvatarTextureIndex index, string part)[] Regions =
         {
-            (AvatarTextureIndex.HeadBaked, "head"),
-            (AvatarTextureIndex.UpperBaked, "torso"),
-            (AvatarTextureIndex.LowerBaked, "legs"),
-            (AvatarTextureIndex.EyesBaked, "eyes"),
-            (AvatarTextureIndex.SkirtBaked, "skirt"),
-            (AvatarTextureIndex.HairBaked, "hair"),
+            (AvatarTextureIndex.HeadBaked, "mHead"),
+            (AvatarTextureIndex.UpperBaked, "mTorso"),
+            (AvatarTextureIndex.LowerBaked, "mPelvis"),
+            (AvatarTextureIndex.EyesBaked, "mHead"),
+            (AvatarTextureIndex.SkirtBaked, "mPelvis"),
+            (AvatarTextureIndex.HairBaked, "mSkull"),
         };
 
         public UUID TextureFor(AvatarTextureIndex index)
@@ -107,6 +108,10 @@ namespace SplatViewer.Avatar
             public readonly Dictionary<string, Renderer> Parts = new();
             public TextMesh Tag;
             public bool Textured;
+            public AnimationLibrary Clips;
+            public Clip Playing;
+            public float ClipStart;
+            public readonly Dictionary<UUID, (GameObject go, Vector3 at, Vector3 scale, UnityEngine.Quaternion rot)> Worn = new();
         }
 
         void Start()
@@ -117,6 +122,7 @@ namespace SplatViewer.Avatar
             if (Session != null)
             {
                 Session.Appearance += OnAppearance;
+                Session.Animations += OnAnimations;
                 Session.AvatarGone += id => Drop(id);
             }
         }
@@ -139,6 +145,16 @@ namespace SplatViewer.Avatar
             var l = GetOrMake(id);
             l.Data.Attachments = list ?? new List<Attachment>();
             Apply(l);
+        }
+
+        void OnAnimations(UUID id, List<LibreMetaverse.Animation> list)
+        {
+            var l = GetOrMake(id);
+            l.Clips ??= new AnimationLibrary(Session);
+            var clip = l.Clips.Resolve(list);
+            if (clip == null || clip == l.Playing) return;
+            l.Playing = clip;
+            l.ClipStart = Time.time;
         }
 
         Look GetOrMake(UUID id)
@@ -172,10 +188,11 @@ namespace SplatViewer.Avatar
             var girth = 0.85f + 0.5f * l.Data.BodyFat;
             var shoulder = 0.16f * height * girth * (1f + 0.12f * l.Data.Muscle);
 
-            Set(l, "legs", new Vector3(shoulder * 1.5f, leg, shoulder * 1.1f), new Vector3(0, leg * 0.5f, 0));
-            Set(l, "torso", new Vector3(shoulder * 2f, torso, shoulder * 1.2f), new Vector3(0, leg + torso * 0.5f, 0));
-            Set(l, "head", new Vector3(head * 0.9f, head, head * 0.9f), new Vector3(0, leg + torso + head * 0.5f, 0));
-            Set(l, "hair", new Vector3(head * 0.95f, head * 0.55f, head * 0.95f), new Vector3(0, leg + torso + head * 0.92f, 0));
+            // Part names are the BVH joint names, so the animation player finds them directly.
+            Set(l, "mPelvis", new Vector3(shoulder * 1.5f, leg, shoulder * 1.1f), new Vector3(0, leg * 0.5f, 0));
+            Set(l, "mTorso", new Vector3(shoulder * 2f, torso, shoulder * 1.2f), new Vector3(0, leg + torso * 0.5f, 0));
+            Set(l, "mHead", new Vector3(head * 0.9f, head, head * 0.9f), new Vector3(0, leg + torso + head * 0.5f, 0));
+            Set(l, "mSkull", new Vector3(head * 0.95f, head * 0.55f, head * 0.95f), new Vector3(0, leg + torso + head * 0.92f, 0));
             if (l.Tag) l.Tag.transform.localPosition = new Vector3(0, leg + torso + head + 0.35f, 0);
         }
 
@@ -183,14 +200,13 @@ namespace SplatViewer.Avatar
         {
             if (!l.Parts.TryGetValue(part, out var r) || r == null)
             {
-                var go = part == "head" ? GameObject.CreatePrimitive(PrimitiveType.Sphere)
-                         : part == "hair" ? GameObject.CreatePrimitive(PrimitiveType.Sphere)
+                var go = part == "mHead" || part == "mSkull" ? GameObject.CreatePrimitive(PrimitiveType.Sphere)
                          : GameObject.CreatePrimitive(PrimitiveType.Capsule);
                 go.name = part;
                 go.transform.SetParent(l.Root.transform, false);
                 var col = go.GetComponent<Collider>();
                 if (col) Destroy(col);
-                go.GetComponent<Renderer>().sharedMaterial = part == "hair" ? _hair : _skin;
+                go.GetComponent<Renderer>().sharedMaterial = part == "mSkull" ? _hair : _skin;
                 r = go.GetComponent<Renderer>();
                 l.Parts[part] = r;
             }
@@ -256,33 +272,53 @@ namespace SplatViewer.Avatar
         }
 
         // ---- attachments --------------------------------------------------------------------
-        // A worn item is a prim; the sim sends its own object update once it is worn. Until the
-        // viewer draws prims itself, an attachment is shown as a marker at its attachment point.
-        readonly Dictionary<UUID, GameObject> _markers = new();
-        Material _markerMat;
-
-        void LateUpdate()
+        // A worn item is a prim the sim sends like any other, but its position is the wearer's own
+        // space, so it is parented to the wearer's figure and drawn with the item's real size and
+        // texture. Items without a prim yet show nothing; the marker is gone.
+        void SyncWorn()
         {
             if (Session == null) return;
-            if (!_markerMat)
+            var live = new HashSet<UUID>();
+            foreach (var (id, wearer, point, offset, scale, rot, tex) in Session.Worn())
             {
-                var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-                _markerMat = new Material(shader) { name = "Attachment", color = new Color(0.85f, 0.72f, 0.3f) };
-            }
-            foreach (var l in _looks.Values)
-            {
-                if (l.Root == null || !l.Root.activeInHierarchy) continue;
-                foreach (var att in l.Data.Attachments)
+                if (!_looks.TryGetValue(wearer, out var l) || l.Root == null) continue;
+                live.Add(id);
+                if (!l.Worn.TryGetValue(id, out var item) || item.go == null)
                 {
-                    if (_markers.ContainsKey(att.AttachmentID)) continue;
                     var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    go.name = "attachment";
+                    go.name = "worn";
                     Destroy(go.GetComponent<Collider>());
                     go.transform.SetParent(l.Root.transform, false);
-                    go.transform.localScale = new Vector3(0.12f, 0.12f, 0.12f);
-                    go.transform.localPosition = AttachmentPointFor(att.AttachmentPoint, l.Data.Height);
-                    go.GetComponent<Renderer>().sharedMaterial = _markerMat;
-                    _markers[att.AttachmentID] = go;
+                    var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+                    go.GetComponent<Renderer>().sharedMaterial = new Material(shader);
+                    if (tex != UUID.Zero)
+                    {
+                        var target = go;
+                        Textures?.Request(tex, LodRing.Mid, t =>
+                        {
+                            if (!t || !target) return;
+                            target.GetComponent<Renderer>().sharedMaterial.mainTexture = t;
+                        });
+                    }
+                }
+                // The sim's offset is in the wearer's frame, in SL's axes; the figure is upright in
+                // Unity's, so it is converted the same way the body parts are.
+                item = (item.go, WorldView.ToUnity(offset) - WorldView.ToUnity(SlVector3.Zero),
+                        new Vector3(Mathf.Max(0.02f, scale.X), Mathf.Max(0.02f, scale.Z), Mathf.Max(0.02f, scale.Y)),
+                        new Quaternion(-rot.X, rot.Z, -rot.Y, rot.W));
+                l.Worn[id] = item;
+            }
+            // Anything no longer worn is returned to the pool of nothing.
+            foreach (var l in _looks.Values)
+            {
+                List<UUID> gone = null;
+                foreach (var kv in l.Worn)
+                    if (!live.Contains(kv.Key)) (gone ??= new List<UUID>()).Add(kv.Key);
+                if (gone == null) continue;
+                foreach (var id in gone)
+                {
+                    if (l.Worn[id].go) Destroy(l.Worn[id].go);
+                    l.Worn.Remove(id);
                 }
             }
         }

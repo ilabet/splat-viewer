@@ -31,6 +31,7 @@ namespace SplatViewer.Net
         public event Action<UUID> AvatarAppeared;
         public event Action<UUID> AvatarGone;
         public event Action<SplatViewer.Avatar.AvatarLook> Appearance;
+        public event Action<UUID, List<LibreMetaverse.Animation>> Animations;
 
         public static IlSession Create() => new IlSession();
 
@@ -98,6 +99,15 @@ namespace SplatViewer.Net
             _client.Objects.AvatarUpdate += (_, e) => AvatarAppeared?.Invoke(e.Avatar.ID);
             _client.Objects.KillObject += (_, e) => Removed(e.ObjectLocalID);
             _client.Avatars.AvatarAppearance += OnAppearance;
+            _client.Objects.AvatarUpdate += (_, e) => AnimationsChanged(e.Avatar);
+            _client.Avatars.AvatarAnimation += (_, e) => Animations?.Invoke(e.AvatarID, e.Animations);
+        }
+
+        // Every avatar update carries the animation list the sim is playing for that avatar.
+        void AnimationsChanged(LibreMetaverse.Avatar av)
+        {
+            if (av == null || av.Animations == null) return;
+            Animations?.Invoke(av.ID, av.Animations);
         }
 
         // A kill carries only the sim's local id, so the avatar is found by that.
@@ -163,7 +173,48 @@ namespace SplatViewer.Net
                     if (face != null && face.Valid) tex = face.TextureID;
                 }
                 catch { /* a prim without a face is still a prim */ }
-                yield return (p.ID, p.Position, p.Scale, p.Rotation, tex);
+                // A child prim reports its offset from the linkset's root, so it is drawn on top of it.
+                var pos = p.Position;
+                if (p.ParentID != 0 && sim.ObjectsPrimitives.TryGetValue(p.ParentID, out var root) && root != null)
+                    pos = root.Position + p.Position;
+                yield return (p.ID, pos, p.Scale, p.Rotation, tex);
+            }
+        }
+
+        // An attachment is a prim worn by someone: it is drawn in the wearer's own space.
+        public IEnumerable<(UUID id, UUID wearer, byte point, Vector3 offset, Vector3 scale, Quaternion rot, UUID texture)> Worn()
+        {
+            var sim = _client?.Network.CurrentSim;
+            if (sim?.ObjectsPrimitives == null) yield break;
+            var wearer = new Dictionary<uint, UUID>();
+            if (sim.ObjectsAvatars != null)
+                foreach (var kv in sim.ObjectsAvatars)
+                {
+                    var a = kv.Value;
+                    if (a?.Attachments == null) continue;
+                    foreach (var att in a.Attachments) wearer[att.AttachmentPoint] = a.ID;
+                }
+            if (wearer.Count == 0) yield break;
+            foreach (var kv in sim.ObjectsPrimitives)
+            {
+                var p = kv.Value;
+                if (p == null || !wearer.TryGetValue(p.LocalID, out var who)) continue;
+                UUID tex = UUID.Zero;
+                try
+                {
+                    var face = p.Textures?.GetFace(0);
+                    if (face != null && face.Valid) tex = face.TextureID;
+                }
+                catch { }
+                var point = (byte)0;
+                if (sim.ObjectsAvatars != null)
+                    foreach (var kv2 in sim.ObjectsAvatars)
+                    {
+                        if (kv2.Value == null || kv2.Value.ID != who || kv2.Value.Attachments == null) continue;
+                        foreach (var att in kv2.Value.Attachments)
+                            if (att.AttachmentPoint == p.LocalID) point = att.AttachmentPoint;
+                    }
+                yield return (p.ID, who, point, p.Position, p.Scale, p.Rotation, tex);
             }
         }
 
@@ -175,6 +226,14 @@ namespace SplatViewer.Net
             foreach (var kv in sim.ObjectsAvatars)
                 if (kv.Value != null && kv.Value.ID == id) return (kv.Value.Name, kv.Value.Position);
             return null;
+        }
+
+        // Animation assets are BVH skeletons; the asset manager hands back the raw bytes.
+        public async Task<byte[]> AnimationAsset(UUID id, CancellationToken ct)
+        {
+            if (_client == null) return null;
+            var asset = await _client.Assets.RequestAssetAsync(id, AssetType.Animation, false, ct);
+            return asset?.AssetData;
         }
 
         public void Say(string text) => _client?.Self.Chat(text, 0, ChatType.Normal, false);
