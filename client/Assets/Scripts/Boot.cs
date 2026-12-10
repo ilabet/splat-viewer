@@ -77,6 +77,14 @@ namespace SplatViewer
             }
             light.Sun = light.GetComponent<Light>();
 
+            // The shape builder: real prim geometry, sculpts and mesh assets.
+            var shapes = Object.FindAnyObjectByType<SplatViewer.World.ShapeBuilder>();
+            if (shapes == null) shapes = new GameObject("Shapes").AddComponent<SplatViewer.World.ShapeBuilder>();
+            shapes.Session = session;
+            shapes.Textures = proxy;
+            var worldView = Object.FindAnyObjectByType<SplatViewer.World.WorldView>();
+            if (worldView != null) worldView.Shapes = shapes;
+
             // Avatars with their real bakes and proportions.
             var bodies = Object.FindAnyObjectByType<SplatViewer.Avatar.AvatarBodies>();
             if (bodies == null) bodies = new GameObject("AvatarBodies").AddComponent<SplatViewer.Avatar.AvatarBodies>();

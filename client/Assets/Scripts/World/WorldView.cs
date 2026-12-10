@@ -31,6 +31,8 @@ namespace SplatViewer.World
         // Second Life is Z-up, metres, right-handed; Unity is Y-up, metres, left-handed.
         public static Vector3 ToUnity(SlVector3 sl) => new Vector3(-sl.X, sl.Z, -sl.Y);
 
+        public ShapeBuilder Shapes;
+
         readonly Dictionary<UUID, GameObject> _prims = new();
         readonly Dictionary<UUID, GameObject> _avatars = new();
         readonly Dictionary<UUID, Renderer> _avatarRenderers = new();
@@ -78,7 +80,8 @@ namespace SplatViewer.World
         {
             var canvas = new GameObject("HUD").AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 10;
+            canvas.sortingOrder = 1;            // the AppShell draws the real chrome above this
+            canvas.gameObject.SetActive(false);
             var scaler = canvas.gameObject.AddComponent<UnityEngine.UI.CanvasScaler>();
             scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(1080, 1920);
@@ -208,6 +211,7 @@ namespace SplatViewer.World
         {
             foreach (var (id, pos, scale, rot, tex) in Session.Prims())
             {
+                var prim = Session.Prim(id);
                 if (!_prims.ContainsKey(id))
                 {
                     if (_prims.Count >= MaxPrims) break;
@@ -216,12 +220,28 @@ namespace SplatViewer.World
                     go.transform.SetParent(_root, false);
                     _prims[id] = go;
                     _primOrder.Enqueue(id);
-                    if (tex != UUID.Zero) ApplyTexture(id, tex, go.GetComponent<Renderer>());
                 }
                 var t = _prims[id].transform;
                 t.position = ToUnity(pos);
-                t.localScale = new Vector3(Mathf.Max(0.05f, scale.X), Mathf.Max(0.05f, scale.Z), Mathf.Max(0.05f, scale.Y));
                 t.rotation = new Quaternion(-rot.X, rot.Z, -rot.Y, rot.W);
+                // A prim with real geometry carries its size in the vertices; a box needs a scale.
+                var geo = Shapes != null ? Shapes.ForPrim(prim) : null;
+                var filter = _prims[id].GetComponent<MeshFilter>();
+                if (geo?.Mesh != null)
+                {
+                    if (filter.sharedMesh != geo.Mesh)
+                    {
+                        filter.sharedMesh = geo.Mesh;
+                        ApplyFaces(id, prim, geo, _prims[id].GetComponent<MeshRenderer>());
+                    }
+                    t.localScale = Vector3.one;
+                }
+                else
+                {
+                    t.localScale = new Vector3(Mathf.Max(0.05f, scale.X), Mathf.Max(0.05f, scale.Z), Mathf.Max(0.05f, scale.Y));
+                    if (filter.sharedMesh != BoxMesh) filter.sharedMesh = BoxMesh;
+                    if (tex != UUID.Zero) ApplyTexture(id, tex, _prims[id].GetComponent<MeshRenderer>().sharedMaterial);
+                }
             }
         }
 
@@ -234,23 +254,56 @@ namespace SplatViewer.World
             return go;
         }
 
-        void ApplyTexture(UUID id, UUID tex, Renderer r)
+        // Every face of a real prim keeps its own texture: one material per submesh.
+        void ApplyFaces(UUID primId, LibreMetaverse.Primitive prim, PrimGeometry geo, MeshRenderer r)
         {
+            var faces = prim?.Textures;
+            if (faces == null || geo.Mesh == null) return;
+            var count = geo.Mesh.subMeshCount;
+            var mats = new Material[count];
+            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            for (int i = 0; i < count; i++)
+            {
+                mats[i] = new Material(shader) { name = "prim face" };
+                UUID tex = UUID.Zero;
+                try
+                {
+                    var face = faces.GetFace((byte)i);
+                    if (face != null && face.Valid) tex = face.TextureID;
+                }
+                catch { }
+                if (tex != UUID.Zero) ApplyTexture(primId, tex, mats[i]);
+            }
+            r.sharedMaterials = mats;
+        }
+
+        static Mesh _boxMesh;
+        static Mesh BoxMesh
+        {
+            get
+            {
+                if (_boxMesh != null) return _boxMesh;
+                var temp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                _boxMesh = temp.GetComponent<MeshFilter>().sharedMesh;
+                Destroy(temp);
+                return _boxMesh;
+            }
+        }
+
+        // A cached texture goes straight onto the material; a new one arrives later.
+        void ApplyTexture(UUID id, UUID tex, Material mat)
+        {
+            if (mat == null) return;
             if (_texCache.TryGetValue(tex, out var cached) && cached)
             {
-                var m = new Material(r.sharedMaterial) { mainTexture = cached };
-                r.sharedMaterial = m;
+                mat.mainTexture = cached;
                 return;
             }
             Textures?.Request(tex, LodRing.Near, t =>
             {
                 if (!t) return;
                 _texCache[tex] = t;
-                if (_prims.TryGetValue(id, out var go) && go)
-                {
-                    var m = new Material(go.GetComponent<Renderer>().sharedMaterial) { mainTexture = t };
-                    go.GetComponent<Renderer>().sharedMaterial = m;
-                }
+                if (mat != null) mat.mainTexture = t;
             });
         }
     }

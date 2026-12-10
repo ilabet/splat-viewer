@@ -353,6 +353,16 @@ namespace SplatViewer.Net
             }
         }
 
+        // The prim behind an id, for the shape builder.
+        public Primitive Prim(UUID id)
+        {
+            var sim = _client?.Network.CurrentSim;
+            if (sim?.ObjectsPrimitives == null) return null;
+            foreach (var kv in sim.ObjectsPrimitives)
+                if (kv.Value != null && kv.Value.ID == id) return kv.Value;
+            return null;
+        }
+
         // An attachment is a prim worn by someone: it is drawn in the wearer's own space.
         public IEnumerable<(UUID id, UUID wearer, byte point, Vector3 offset, Vector3 scale, Quaternion rot, UUID texture)> Worn()
         {
@@ -406,6 +416,18 @@ namespace SplatViewer.Net
             if (_client == null) return null;
             var asset = await _client.Assets.RequestAssetAsync(id, AssetType.Animation, false, ct);
             return asset?.AssetData;
+        }
+
+        // Mesh assets are LLMesh: a zlib'd OSD map the ShapeBuilder decodes.
+        public async Task<byte[]> MeshAsset(UUID id, CancellationToken ct)
+        {
+            if (_client == null) return null;
+            try
+            {
+                var asset = await _client.Assets.RequestMeshAsync(id, ct);
+                return asset?.AssetData;
+            }
+            catch { return null; }
         }
 
         public void Say(string text) => _client?.Self.Chat(text, 0, ChatType.Normal, false);

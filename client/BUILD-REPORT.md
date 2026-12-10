@@ -50,6 +50,21 @@ make that file compile and link in a Unity player.
 The earlier 29.7 MB APK compiled and installed but could not log in: the LibreMetaverse assemblies
 had been dropped in as placeholders.
 
+## Real shapes
+
+`World/ShapeBuilder.cs` draws what the grid actually sends instead of boxes:
+
+- **prim shapes** — box, cylinder, prism, sphere, torus, tube, ring, through LibreMetaverse's
+  `IRendering.GenerateFacetedMesh`; one Unity submesh per face, so each face keeps its own texture;
+- **sculpts** — `GenerateFacetedSculptMesh` with the sculpt texture fetched by UUID, shaped per
+  sculpt type (sphere, torus, plane, cylinder) with invert and mirror;
+- **mesh assets** — the LLMesh asset is a zlib'd OSD map; `high_lod` positions and triangles are
+  decoded into a Unity mesh and cached by asset UUID.
+
+A prim whose sculpt or mesh has not arrived yet still draws as its base prim (or a box), which is
+what the sim does too. Geometry is cached by a key of the prim's profile and path, so a prim that
+only changes its texture is never rebuilt.
+
 ## The shell
 
 The client is shaped like Aurora Viewer, rebuilt for a phone: one persistent world with sheets that
