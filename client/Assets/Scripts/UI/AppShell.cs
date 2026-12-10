@@ -23,6 +23,7 @@ using UnityEngine.UI;
 using SplatViewer.Net;
 using Vector2 = UnityEngine.Vector2;
 using Vector3 = UnityEngine.Vector3;
+using UUID = LibreMetaverse.UUID;
 
 namespace SplatViewer.UI
 {
@@ -49,6 +50,7 @@ namespace SplatViewer.UI
         Text _title, _where, _status;
         GameObject _dock;
         float _nextRefresh;
+        int _badge;
 
         static readonly (Sheet sheet, string label, string glyph)[] Dock =
         {
@@ -72,6 +74,7 @@ namespace SplatViewer.UI
                 Session.Chat += OnChat;
                 Session.Alert += OnAlert;
                 Session.TeleportProgress += OnTeleport;
+                Session.IMArrived += _ => { if (Open != Sheet.Conversations) _badge++; };
             }
         }
 
@@ -144,7 +147,8 @@ namespace SplatViewer.UI
             for (int i = 0; i < n; i++)
             {
                 var (sheet, label, glyph) = Dock[i];
-                var b = Button(_dock.transform, $"{glyph}\n{label}", () => Toggle(sheet), Dim, 26);
+                var shown = sheet == Sheet.Conversations && _badge > 0 ? $"{glyph}\n{label} ({_badge})" : $"{glyph}\n{label}";
+                var b = Button(_dock.transform, shown, () => Toggle(sheet), Dim, 26);
                 var br = b.GetComponent<RectTransform>();
                 br.anchorMin = new Vector2((float)i / n, 0f);
                 br.anchorMax = new Vector2((float)(i + 1) / n, 1f);
@@ -217,6 +221,7 @@ namespace SplatViewer.UI
         {
             if (Open == sheet) { Close(); return; }
             Open = sheet;
+            if (sheet == Sheet.Conversations) _badge = 0;
             if (sheet == Sheet.None) { Close(); return; }
             _sheet.gameObject.SetActive(true);
             _dock.SetActive(false);
@@ -319,8 +324,37 @@ namespace SplatViewer.UI
             if (shown == 0) Row("Nothing here", "Your inventory is still loading, or nothing matches.");
         }
 
+        UUID _openThread = UUID.Zero;
+
         void BuildConversations()
         {
+            if (_openThread != UUID.Zero) { BuildThread(_openThread); return; }
+
+            var unread = Session.Threads.Count(t => t.Unread > 0);
+            Section(unread > 0 ? $"Conversations  ·  {unread} unread" : "Conversations");
+            var threads = Session.Threads.OrderByDescending(t => t.Last).ToList();
+            foreach (var t in threads)
+            {
+                var id = t.Id;
+                var last = t.Messages.Count > 0 ? t.Messages[^1].text : "";
+                var row = Row(t.Unread > 0 ? $"{t.Title}  ({t.Unread})" : t.Title,
+                              t.Group ? "Group  ·  " + last : last);
+                TextButton(row, "Open", () => { _openThread = id; Session.MarkRead(id); Refresh(true); }, Accent, 26, 150f);
+            }
+            if (threads.Count == 0) Row("No conversations yet", "Your IMs and group chats land here.");
+
+            Section("Friends");
+            int friends = 0;
+            foreach (var (fid, name, online) in Session.Friends())
+            {
+                friends++;
+                var row = Row(name, online ? "Online" : "Offline");
+                var target = fid;
+                TextButton(row, "IM", () => { Session.GetThread(target, name); _openThread = target; Refresh(true); }, Accent, 26, 130f);
+                if (online) TextButton(row, "Go", () => { Session.Follow(target); Close(); }, Dim, 26, 130f);
+            }
+            if (friends == 0) Row("No friends yet", "Find people in Search and add them.");
+
             Section("Nearby chat");
             foreach (var line in Session.ChatLog) Row(line, "");
             var say = Input(_sheetBody, "Say something", "");
@@ -329,6 +363,55 @@ namespace SplatViewer.UI
             Section("Notices");
             foreach (var n in Notices) Row(n, "");
             if (Notices.Count == 0) Row("No notices", "");
+        }
+
+        // One conversation: its messages as bubbles, and a box to reply in.
+        void BuildThread(UUID id)
+        {
+            var thread = Session.ThreadFor(id);
+            var title = thread?.Title ?? "Conversation";
+            TextButton(_sheetBody, "\u2190 All conversations", () => { _openThread = UUID.Zero; Refresh(true); }, Dim, 26, 0f);
+            Section(title);
+
+            if (thread != null)
+                foreach (var (mine, text, at) in thread.Messages.TakeLast(60))
+                    Bubble(mine, text, at);
+
+            var reply = Input(_sheetBody, "Message", "");
+            TextButton(_sheetBody, "Send", () =>
+            {
+                Session.SendIM(id, reply.text);
+                reply.text = "";
+                Refresh(true);
+            }, Accent, 30, 0f);
+        }
+
+        // A message bubble: mine on the right, theirs on the left.
+        void Bubble(bool mine, string text, DateTime at)
+        {
+            var row = new GameObject("bubble", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            row.transform.SetParent(_sheetBody, false);
+            var h = row.GetComponent<HorizontalLayoutGroup>();
+            h.padding = new RectOffset(8, 8, 2, 2);
+            h.childAlignment = mine ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft;
+            h.childForceExpandWidth = false;
+
+            var bubble = new GameObject("text", typeof(RectTransform), typeof(Image), typeof(VerticalLayoutGroup));
+            bubble.transform.SetParent(row.transform, false);
+            bubble.GetComponent<Image>().color = mine ? new Color(Accent.r, Accent.g, Accent.b, 0.85f)
+                                                      : new Color(1f, 1f, 1f, 0.10f);
+            var v = bubble.GetComponent<VerticalLayoutGroup>();
+            v.padding = new RectOffset(18, 18, 10, 10);
+            v.childControlWidth = true;
+            v.childControlHeight = true;
+            v.childForceExpandWidth = false;
+            var le = bubble.AddComponent<LayoutElement>();
+            le.preferredWidth = 720f;
+
+            var body = Label(bubble.transform, "body", text, 28, Ink, TextAnchor.UpperLeft);
+            body.horizontalOverflow = HorizontalWrapMode.Wrap;
+            var time = Label(bubble.transform, "at", at.ToLocalTime().ToString("HH:mm"), 20, Dim, TextAnchor.UpperRight);
+            time.gameObject.AddComponent<LayoutElement>().preferredHeight = 24f;
         }
 
         void BuildSearch()

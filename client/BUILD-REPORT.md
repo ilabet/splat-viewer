@@ -65,6 +65,15 @@ A prim whose sculpt or mesh has not arrived yet still draws as its base prim (or
 what the sim does too. Geometry is cached by a key of the prim's profile and path, so a prim that
 only changes its texture is never rebuilt.
 
+## Conversations
+
+`IlSession` keeps a thread per person, group or talking object, filled from the sim's `IM` event and
+sent back with `InstantMessage` (a group with `InstantMessageGroup`, a session with its own session
+id). The Chat sheet lists threads newest first with their unread count, opens one as message
+bubbles (mine right, theirs left, timestamped), and carries the friends list — online first, with
+**IM** to open a thread and **Go** to follow someone who is online. Unread IMs raise a count on the
+dock button so a message is never missed while you are in the world.
+
 ## Detail that falls off with distance
 
 `World/LodRings.cs` gives every object a ring, once every half second, and only touches objects that
@@ -106,7 +115,7 @@ notice list. `UI/AppShell.cs` builds it in code, so the scene stays two objects:
 |---|---|---|
 | People | who is here | every avatar with its position, and **Follow** (walks toward them) |
 | Places | where to go | teleport by `Region/x/y/z`, landmarks, regions you visited |
-| Chat | conversations | nearby chat as lines, a say box, the notice list |
+| Chat | conversations | **IM threads as bubbles** (people, groups, objects), a friends list with IM / Go, nearby chat, the notice list |
 | Items | inventory | the whole tree, search, **Wear** a wearable or open a landmark |
 | Look | your avatar | shape sliders (height, fat, muscle, head, torso, legs), rebake, gestures |
 

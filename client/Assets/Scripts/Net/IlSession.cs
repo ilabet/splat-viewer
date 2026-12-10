@@ -36,6 +36,7 @@ namespace SplatViewer.Net
         public event Action<UUID> AvatarGone;
         public event Action<SplatViewer.Avatar.AvatarLook> Appearance;
         public event Action<UUID, List<LibreMetaverse.Animation>> Animations;
+        public event Action<Thread> IMArrived;
 
         public static IlSession Create() => new IlSession();
 
@@ -273,6 +274,9 @@ namespace SplatViewer.Net
             _client.Avatars.AvatarAppearance += OnAppearance;
             _client.Objects.AvatarUpdate += (_, e) => AnimationsChanged(e.Avatar);
             _client.Avatars.AvatarAnimation += (_, e) => Animations?.Invoke(e.AvatarID, e.Animations);
+            _client.Self.IM += OnIm;
+            _client.Friends.FriendOnline += (_, e) => Notice?.Invoke($"{e.Friend.Name} is online");
+            _client.Friends.FriendOffline += (_, e) => Notice?.Invoke($"{e.Friend.Name} went offline");
         }
 
         // Every avatar update carries the animation list the sim is playing for that avatar.
@@ -281,6 +285,97 @@ namespace SplatViewer.Net
             if (av == null || av.Animations == null) return;
             Animations?.Invoke(av.ID, av.Animations);
         }
+
+        // ---- conversations -------------------------------------------------------------------
+        // An IM is one message in a thread: a person, a group, or an object talking. The thread is
+        // kept here so the Chat sheet can list them the way a messenger does.
+        public sealed class Thread
+        {
+            public UUID Id;                     // the other person, the group, or the object
+            public string Title;
+            public bool Group;
+            public bool ObjectMessage;
+            public readonly List<(bool mine, string text, DateTime at)> Messages = new();
+            public int Unread;
+            public DateTime Last => Messages.Count > 0 ? Messages[^1].at : DateTime.MinValue;
+        }
+
+        readonly Dictionary<UUID, Thread> _threads = new();
+        readonly Dictionary<UUID, UUID> _sessions = new();      // thread -> IM session id
+
+        public IReadOnlyCollection<Thread> Threads => _threads.Values;
+        public Thread ThreadFor(UUID id) => _threads.TryGetValue(id, out var t) ? t : null;
+
+        public event Action<string> Notice;
+
+        void OnIm(object _, InstantMessageEventArgs e)
+        {
+            if (e?.IM is not InstantMessage im) return;
+            var id = im.FromAgentID;
+            var dialog = im.Dialog;
+
+            // Typing indicators and session plumbing are not messages.
+            if (dialog == InstantMessageDialog.StartTyping || dialog == InstantMessageDialog.StopTyping) return;
+
+            var group = im.GroupIM || dialog == InstantMessageDialog.SessionGroupStart;
+            var fromObject = dialog == InstantMessageDialog.MessageFromObject || dialog == InstantMessageDialog.MessageBox;
+            var title = group ? (im.FromAgentName ?? "Group") : fromObject ? (im.FromAgentName ?? "Object") : im.FromAgentName;
+            if (string.IsNullOrWhiteSpace(title)) title = id.ToString();
+
+            var thread = GetThread(id, title, group, fromObject);
+            if (im.IMSessionID != UUID.Zero) _sessions[id] = im.IMSessionID;
+            thread.Messages.Add((false, im.Message ?? "", im.Timestamp == default ? DateTime.Now : im.Timestamp));
+            thread.Unread++;
+            IMArrived?.Invoke(thread);
+        }
+
+        public Thread GetThread(UUID id, string title, bool group = false, bool fromObject = false)
+        {
+            if (_threads.TryGetValue(id, out var t))
+            {
+                if (!string.IsNullOrEmpty(title)) t.Title = title;
+                return t;
+            }
+            t = new Thread { Id = id, Title = title, Group = group, ObjectMessage = fromObject };
+            _threads[id] = t;
+            return t;
+        }
+
+        // Sending: a person gets an IM, a group a group IM, and an object message just opens a thread.
+        public void SendIM(UUID id, string text)
+        {
+            if (_client == null || string.IsNullOrWhiteSpace(text)) return;
+            var thread = _threads.TryGetValue(id, out var t) ? t : GetThread(id, null);
+            if (thread.Group) _client.Self.InstantMessageGroup(id, text);
+            else if (_sessions.TryGetValue(id, out var session) && session != UUID.Zero)
+                _client.Self.InstantMessage(id, text, session);
+            else _client.Self.InstantMessage(id, text);
+            thread.Messages.Add((true, text, DateTime.Now));
+            thread.Unread = 0;
+        }
+
+        public void MarkRead(UUID id)
+        {
+            if (_threads.TryGetValue(id, out var t)) t.Unread = 0;
+        }
+
+        // ---- friends -------------------------------------------------------------------------
+        public IEnumerable<(UUID id, string name, bool online)> Friends()
+        {
+            var found = new List<(UUID, string, bool)>();
+            try
+            {
+                foreach (var kv in _client.Friends.FriendList)
+                    found.Add((kv.Value.UUID, kv.Value.Name, kv.Value.IsOnline));
+            }
+            catch { }
+            found.Sort((a, b) => a.Item3 == b.Item3 ? string.Compare(a.Item2, b.Item2) : a.Item3 ? -1 : 1);
+            return found;
+        }
+
+        public void OfferFriendship(UUID id) => _client?.Friends.OfferFriendship(id);
+
+        public void AcceptFriendship(UUID from, UUID session) => _client?.Friends.AcceptFriendship(from, session);
 
         // A kill carries only the sim's local id, so the avatar is found by that.
         void Removed(uint localId)
