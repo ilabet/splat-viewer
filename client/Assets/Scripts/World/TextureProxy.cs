@@ -1,12 +1,13 @@
 // Splat Viewer - the device's end of the texture proxy.
 //
 // Second Life textures are up to 2048 px and usually JPEG2000, which a phone cannot hand to the GPU.
-// The proxy (api/AssetProxy.cs) decodes, downscales to the LOD ring's size and returns a SPLATTEX
-// payload; this script uploads it into a Texture2D without re-decoding anything.
+// The proxy (api/AssetProxy.cs) decodes, downscales to the LOD ring's size, ASTC-compresses on the
+// server, and returns a SPLATTEX payload; this script uploads it directly into a Texture2D.
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using SplatViewer.Net;
 using UnityEngine;
 using UUID = LibreMetaverse.UUID;
 
@@ -14,8 +15,9 @@ namespace SplatViewer.World
 {
     public sealed class TextureProxy : MonoBehaviour
     {
-        public string Gateway = "https://viewer.socialsplat.online";
-        public bool UseAstc = true;                 // phones with ASTC; ETC2 otherwise
+        public string Gateway = "https://social-splat-mobile.up.railway.app";
+        public IlSession Session;
+        public bool UseAstc = true;                 // phones with ASTC; RGBA8 fallback otherwise
         public int BudgetPerFrame = 4;              // uploads per frame, to keep the frame time steady
         public int CacheEntries = 400;
 
@@ -23,11 +25,13 @@ namespace SplatViewer.World
         readonly Queue<Action> _uploads = new();
         readonly Dictionary<string, List<Action<Texture2D>>> _waiting = new();
 
-        // Texture ids are Second Life asset UUIDs; the proxy fetches them from the grid's CDN.
+        // Texture ids are Second Life asset UUIDs; resolved via the current sim's GetTexture capability.
         public void Request(UUID assetId, LodRing ring, Action<Texture2D> onReady)
         {
             if (assetId == UUID.Zero) { onReady?.Invoke(null); return; }
-            Request($"secondlife://{assetId}", ring, onReady);
+            var capUrl = Session?.TextureUrl(assetId);
+            if (string.IsNullOrEmpty(capUrl)) { onReady?.Invoke(null); return; }
+            Request(capUrl, ring, onReady);
         }
 
         // Size by LOD ring: full detail near, 256 px in the middle, 128 px far away.
@@ -39,7 +43,6 @@ namespace SplatViewer.World
             _ => 0,
         };
 
-        // The same sizes, asked for by the LOD ring system.
         public static LodRing ToRing(Ring ring) => ring switch
         {
             Ring.Near => LodRing.Near,
@@ -47,31 +50,40 @@ namespace SplatViewer.World
             _ => LodRing.Far,
         };
 
+        string PickFormat(LodRing ring)
+        {
+            if (!UseAstc) return "rgba";
+            if (ring == LodRing.Near && SystemInfo.SupportsTextureFormat(TextureFormat.ASTC_4x4)) return "astc";
+            if (SystemInfo.SupportsTextureFormat(TextureFormat.ASTC_6x6)) return "astc6x6";
+            if (SystemInfo.SupportsTextureFormat(TextureFormat.ASTC_4x4)) return "astc";
+            return "rgba";
+        }
+
         public void Request(string assetUrl, LodRing ring, Action<Texture2D> onReady)
         {
             var size = SizeFor(ring);
-            if (size == 0) { onReady?.Invoke(null); return; }
-            // An asset id, not a URL: the proxy builds the grid URL itself (api/AssetProxy.cs).
-            if (assetUrl.StartsWith("secondlife://"))
-                assetUrl = $"{Gateway.TrimEnd('/')}/tex/asset/{assetUrl.Substring("secondlife://".Length)}?w={size}";
-            var key = assetUrl + "|" + size;
+            if (size == 0 || string.IsNullOrEmpty(assetUrl) || string.IsNullOrEmpty(Gateway))
+            {
+                onReady?.Invoke(null);
+                return;
+            }
+            var fmt = PickFormat(ring);
+            var key = assetUrl + "|" + size + "|" + fmt;
             if (_done.TryGetValue(key, out var cached)) { onReady?.Invoke(cached); return; }
 
             if (!_waiting.TryGetValue(key, out var list))
             {
                 list = new List<Action<Texture2D>>();
                 _waiting[key] = list;
-                _ = Fetch(key, assetUrl, size);
+                _ = Fetch(key, assetUrl, size, fmt);
             }
             list.Add(onReady);
         }
 
-        async Task Fetch(string key, string assetUrl, int size)
+        async Task Fetch(string key, string assetUrl, int size, string fmt)
         {
-            // RGBA8: the proxy cannot compress to ASTC without astcenc on the server, and a phone
-            // can upload raw RGBA just fine. Asking for astc here would return the same bytes.
-            var url = $"{Gateway.TrimEnd('/')}/tex?url={Uri.EscapeDataString(assetUrl)}&w={size}&fmt=rgba";
-            Texture2D tex = null;
+            var url = $"{Gateway.TrimEnd('/')}/tex?url={Uri.EscapeDataString(assetUrl)}&w={size}&fmt={fmt}";
+            byte[] raw = null;
             try
             {
                 using var req = new UnityEngine.Networking.UnityWebRequest(url);
@@ -79,12 +91,13 @@ namespace SplatViewer.World
                 var op = req.SendWebRequest();
                 while (!op.isDone) await Task.Yield();
                 if (req.result == UnityEngine.Networking.UnityWebRequest.Result.Success)
-                    tex = Parse(req.downloadHandler.data);
+                    raw = req.downloadHandler.data;
             }
             catch { /* a missing texture is not fatal: the material keeps its placeholder */ }
 
             _uploads.Enqueue(() =>
             {
+                var tex = Parse(raw);
                 if (_waiting.TryGetValue(key, out var list))
                 {
                     foreach (var cb in list) cb?.Invoke(tex);
@@ -94,7 +107,7 @@ namespace SplatViewer.World
             });
         }
 
-        // SPLATTEX v1: "SPTX" | u16 version | u8 format | u16 w | u16 h | u8 mips | u8 flags | u32 len | RGBA8
+        // SPLATTEX v1: "SPTX" | u16 version | u8 format | u16 w | u16 h | u8 mips | u8 flags | u32 len | data
         static Texture2D Parse(byte[] data)
         {
             if (data == null || data.Length < 17) return null;
@@ -107,8 +120,17 @@ namespace SplatViewer.World
             var len = BitConverter.ToUInt32(data, 13);
             if (len != data.Length - 17 || w == 0 || h == 0) return null;
 
-            // The proxy ships RGBA8; the GPU format is chosen here so ASTC/ETC2 support is per device.
-            var tex = new Texture2D(w, h, TextureFormat.RGBA32, true, false)
+            var (unityFmt, mips) = format switch
+            {
+                1 => (TextureFormat.ASTC_4x4, false),
+                2 => (TextureFormat.ASTC_6x6, false),
+                3 => (TextureFormat.ASTC_8x8, false),
+                4 => (TextureFormat.ETC2_RGBA8, false),
+                _ => (TextureFormat.RGBA32, true),
+            };
+            if (!SystemInfo.SupportsTextureFormat(unityFmt)) return null;
+
+            var tex = new Texture2D(w, h, unityFmt, mips, false)
             {
                 filterMode = FilterMode.Trilinear,
                 wrapMode = TextureWrapMode.Clamp,
@@ -117,7 +139,7 @@ namespace SplatViewer.World
             var pixels = new byte[len];
             Buffer.BlockCopy(data, 17, pixels, 0, (int)len);
             tex.LoadRawTextureData(pixels);
-            tex.Apply(true, true);
+            tex.Apply(mips, true);
             return tex;
         }
 

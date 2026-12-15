@@ -222,10 +222,27 @@ namespace SplatViewer.Avatar
             var shoulder = 0.16f * height * girth * (1f + 0.12f * l.Data.Muscle);
 
             // Part names are the BVH joint names, so the animation player finds them directly.
-            Set(l, "mPelvis", new Vector3(shoulder * 1.5f, leg, shoulder * 1.1f), new Vector3(0, leg * 0.5f, 0));
-            Set(l, "mTorso", new Vector3(shoulder * 2f, torso, shoulder * 1.2f), new Vector3(0, leg + torso * 0.5f, 0));
+            var hipY = leg;
+            var shY = leg + torso * 0.86f;
+            var armLen = torso * 0.52f;
+            var limbW = shoulder * 0.42f;
+            var legW = shoulder * 0.52f;
+
+            Set(l, "mPelvis", new Vector3(shoulder * 1.4f, torso * 0.32f, shoulder * 1.0f), new Vector3(0, hipY, 0));
+            Set(l, "mTorso", new Vector3(shoulder * 1.9f, torso * 0.78f, shoulder * 1.15f), new Vector3(0, leg + torso * 0.52f, 0));
             Set(l, "mHead", new Vector3(head * 0.9f, head, head * 0.9f), new Vector3(0, leg + torso + head * 0.5f, 0));
             Set(l, "mSkull", new Vector3(head * 0.95f, head * 0.55f, head * 0.95f), new Vector3(0, leg + torso + head * 0.92f, 0));
+
+            // Articulated limbs using SL BVH joint names so walk/sit/gesture clips bend arms & legs.
+            Set(l, "mShoulderLeft",  new Vector3(limbW, armLen, limbW), new Vector3(-shoulder * 1.15f, shY - armLen * 0.45f, 0));
+            Set(l, "mElbowLeft",     new Vector3(limbW * 0.85f, armLen * 0.92f, limbW * 0.85f), new Vector3(-shoulder * 1.15f, shY - armLen * 1.35f, 0));
+            Set(l, "mShoulderRight", new Vector3(limbW, armLen, limbW), new Vector3( shoulder * 1.15f, shY - armLen * 0.45f, 0));
+            Set(l, "mElbowRight",    new Vector3(limbW * 0.85f, armLen * 0.92f, limbW * 0.85f), new Vector3( shoulder * 1.15f, shY - armLen * 1.35f, 0));
+            Set(l, "mHipLeft",       new Vector3(legW, leg * 0.52f, legW), new Vector3(-shoulder * 0.48f, leg * 0.74f, 0));
+            Set(l, "mKneeLeft",      new Vector3(legW * 0.85f, leg * 0.50f, legW * 0.85f), new Vector3(-shoulder * 0.48f, leg * 0.25f, 0));
+            Set(l, "mHipRight",      new Vector3(legW, leg * 0.52f, legW), new Vector3( shoulder * 0.48f, leg * 0.74f, 0));
+            Set(l, "mKneeRight",     new Vector3(legW * 0.85f, leg * 0.50f, legW * 0.85f), new Vector3( shoulder * 0.48f, leg * 0.25f, 0));
+
             if (l.Tag) l.Tag.transform.parent.localPosition = new Vector3(0, leg + torso + head + 0.32f, 0);
         }
 

@@ -16,10 +16,11 @@ already finished; this is the phone side.
 | Mobile lighting: one sun/moon, 2-cascade 24 m shadows, flat ambient, fog at 120 m | done | `client/Assets/Scripts/World/MobileLighting.cs` |
 | Own avatar full Bento + BOM at 512–1024 px, others halved | done | `client/Assets/Scripts/Avatar/AvatarDetail.cs` |
 | Three control modes, layout editor to JSON, gamepad rebinding hooks | done | `client/Assets/Scripts/Input/ViewerInput.cs` |
-| HUD screen: 540×960 page in the phone, skin texture you can repaint | done | `client/Assets/Scripts/UI/SplatScreen.cs`, `client/Assets/Shaders/HudScreen.shader` |
+| HUD screen: native Android WebView (`SplatWebView.java`) + 540×960 page in `AppShell` | done | `client/Assets/Plugins/Android/SplatWebView.java`, `client/Assets/Scripts/UI/SplatScreen.cs`, `client/Assets/Scripts/UI/AppShell.cs` |
 | One-click Android APK/AAB build | done | `client/Assets/Scripts/Editor/BuildAndroid.cs`, `ci/run-tests.sh` |
-| Cloud asset proxy: decode, downscale 128/256/512/1024, SPLATTEX container, disk+memory cache, ASTC/ETC2 target | done, tested (`--selftest`) | `api/AssetProxy.cs`, `api/ProxyTests.cs` |
-| Phone end of the proxy: fetch, upload to Texture2D with an upload budget, size by LOD ring | done | `client/Assets/Scripts/World/TextureProxy.cs` |
+| Cloud asset proxy: JPEG2000 decode (`CoreJ2K`), downscale 128/256/512/1024, real `astcenc` ASTC 4x4/6x6/8x8 block encoding, SPTX v1 cache | done, tested (`--selftest` in Docker) | `api/AssetProxy.cs`, `api/ProxyTests.cs`, `Dockerfile` |
+| Phone end of the proxy: sim `GetTexture` cap URL, ASTC GPU upload with frame budget, size by LOD ring | done | `client/Assets/Scripts/World/TextureProxy.cs`, `client/Assets/Scripts/Net/IlSession.cs` |
+| Region terrain heightmap + articulated avatar limbs + mobile control mode switcher | done | `client/Assets/Scripts/World/WorldView.cs`, `client/Assets/Scripts/Avatar/AvatarBodies.cs`, `client/Assets/Scripts/UI/AppShell.cs` |
 | Policy checklist | done | `POLICY.md` |
 
 ## Needs a machine with Unity's Android toolchain

@@ -17,7 +17,7 @@ namespace SplatViewer.Editor
 {
     public static class BuildAndroid
     {
-        public const string DefaultGateway = "https://viewer.socialsplat.online";
+        public const string DefaultGateway = "https://social-splat-mobile.up.railway.app";
         const string ReleaseFile = "Assets/Scripts/Net/Release.cs";
 
         [MenuItem("Splat Viewer/Build Android APK")]

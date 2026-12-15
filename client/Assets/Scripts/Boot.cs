@@ -22,6 +22,8 @@ namespace SplatViewer
 
         void Awake()
         {
+            Screen.sleepTimeout = SleepTimeout.NeverSleep;
+            Application.targetFrameRate = 60;
             _login = GetComponent<LoginScreen>();
             if (_login == null) _login = gameObject.AddComponent<LoginScreen>();
             _login.OnLoggedIn = OnLoggedIn;
@@ -60,6 +62,11 @@ namespace SplatViewer
 
             var proxy = Object.FindAnyObjectByType<TextureProxy>();
             if (proxy == null) proxy = cam.gameObject.AddComponent<TextureProxy>();
+            proxy.Session = session;
+            var savedGw = !string.IsNullOrEmpty(session.Gateway)
+                ? session.Gateway
+                : PlayerPrefs.GetString("splat.gateway", "https://social-splat-mobile.up.railway.app");
+            if (!string.IsNullOrEmpty(savedGw)) proxy.Gateway = savedGw;
 
             var view = Object.FindAnyObjectByType<WorldView>();
             if (view == null) view = new GameObject("WorldView").AddComponent<WorldView>();

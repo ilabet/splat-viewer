@@ -47,9 +47,12 @@ namespace SplatViewer.World
         readonly Stack<GameObject> _avatarPool = new();
         readonly Dictionary<UUID, Texture2D> _texCache = new();
 
-        float _nextScan;
+        float _nextScan, _nextTerrain;
         Material _primMat, _avatarMat, _groundMat;
         Transform _root;
+        Mesh _terrainMesh;
+        MeshCollider _terrainCol;
+        const int TerrainGrid = 32; // 32x32 quads (8 m step) across the 256 m region
 
         // ---- screen furniture ----------------------------------------------------------------
         Text _where, _chatText;
@@ -95,7 +98,7 @@ namespace SplatViewer.World
             _where = MakeLabel(canvas.transform, new Vector2(0, 1), new Vector2(12, -12), TextAnchor.UpperLeft, 30);
             _chatText = MakeLabel(canvas.transform, new Vector2(0, 0), new Vector2(12, 12), TextAnchor.LowerLeft, 26);
             _chatText.rectTransform.sizeDelta = new Vector2(900, 320);
-            _chatInput = MakeField(canvas.transform, new Vector2(0.5f, 0), new Vector2(0, 360), "say something…", OnSay);
+            _chatInput = MakeField(canvas.transform, new Vector2(0.5f, 0), new Vector2(0, 360), "say somethingâ€¦", OnSay);
             _tpInput = MakeField(canvas.transform, new Vector2(0.5f, 0), new Vector2(0, 430), "teleport: region/x/y/z", OnTeleport);
         }
 
@@ -166,6 +169,11 @@ namespace SplatViewer.World
             if (Session == null || !Session.Connected) return;
             TickMove();
             TickHud();
+            if (Time.time >= _nextTerrain)
+            {
+                _nextTerrain = Time.time + 2f;
+                UpdateTerrain();
+            }
             if (Time.time < _nextScan) return;
             _nextScan = Time.time + 1f;
 
@@ -191,18 +199,78 @@ namespace SplatViewer.World
             if (_chatText) _chatText.text = string.Join("\n", _chatLines);
         }
 
-        // The region floor: a 256 m quad under the sim, so the viewer never shows the void.
+        // The region floor: a 256 m heightmap mesh matching ToUnity (-X, Z, -Y) with MeshCollider
+        // for click-to-move, updated as terrain patches stream in from the simulator.
         void BuildGround()
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            go.name = "Region floor";
+            var go = new GameObject("Region terrain", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshCollider));
             go.transform.SetParent(_root, false);
-            go.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
-            go.transform.position = new Vector3(128f, 0f, 128f);
-            go.transform.localScale = new Vector3(256f, 256f, 1f);
-            var col = go.GetComponent<Collider>();
-            if (col) Destroy(col);
-            go.GetComponent<Renderer>().sharedMaterial = _groundMat;
+            _terrainMesh = new Mesh { name = "SL Terrain" };
+            var verts = new Vector3[(TerrainGrid + 1) * (TerrainGrid + 1)];
+            var uvs = new Vector2[verts.Length];
+            var tris = new int[TerrainGrid * TerrainGrid * 6];
+            var step = 256f / TerrainGrid;
+            for (int gy = 0; gy <= TerrainGrid; gy++)
+            {
+                for (int gx = 0; gx <= TerrainGrid; gx++)
+                {
+                    var i = gy * (TerrainGrid + 1) + gx;
+                    var sx = gx * step;
+                    var sy = gy * step;
+                    verts[i] = ToUnity(new SlVector3(sx, sy, 20f));
+                    uvs[i] = new Vector2(gx / (float)TerrainGrid, gy / (float)TerrainGrid);
+                }
+            }
+            int t = 0;
+            for (int gy = 0; gy < TerrainGrid; gy++)
+            {
+                for (int gx = 0; gx < TerrainGrid; gx++)
+                {
+                    int a = gy * (TerrainGrid + 1) + gx;
+                    int b = a + 1;
+                    int c = a + (TerrainGrid + 1);
+                    int d = c + 1;
+                    tris[t++] = a; tris[t++] = b; tris[t++] = d;
+                    tris[t++] = a; tris[t++] = d; tris[t++] = c;
+                }
+            }
+            _terrainMesh.vertices = verts;
+            _terrainMesh.uv = uvs;
+            _terrainMesh.triangles = tris;
+            _terrainMesh.RecalculateNormals();
+            _terrainMesh.RecalculateBounds();
+            go.GetComponent<MeshFilter>().sharedMesh = _terrainMesh;
+            go.GetComponent<MeshRenderer>().sharedMaterial = _groundMat;
+            _terrainCol = go.GetComponent<MeshCollider>();
+            _terrainCol.sharedMesh = _terrainMesh;
+        }
+
+        void UpdateTerrain()
+        {
+            if (Session == null || _terrainMesh == null) return;
+            var verts = _terrainMesh.vertices;
+            var step = 256f / TerrainGrid;
+            var changed = false;
+            for (int gy = 0; gy <= TerrainGrid; gy++)
+            {
+                for (int gx = 0; gx <= TerrainGrid; gx++)
+                {
+                    var sx = Mathf.Clamp(Mathf.RoundToInt(gx * step), 0, 255);
+                    var sy = Mathf.Clamp(Mathf.RoundToInt(gy * step), 0, 255);
+                    if (!Session.TryTerrainHeight(sx, sy, out var h)) continue;
+                    var i = gy * (TerrainGrid + 1) + gx;
+                    if (Mathf.Abs(verts[i].y - h) > 0.05f)
+                    {
+                        verts[i].y = h;
+                        changed = true;
+                    }
+                }
+            }
+            if (!changed) return;
+            _terrainMesh.vertices = verts;
+            _terrainMesh.RecalculateNormals();
+            _terrainMesh.RecalculateBounds();
+            if (_terrainCol) _terrainCol.sharedMesh = _terrainMesh;
         }
 
         // Avatars are drawn by AvatarBodies from their real appearance; this view only records where

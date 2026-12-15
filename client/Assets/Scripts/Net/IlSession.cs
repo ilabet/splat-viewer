@@ -542,6 +542,33 @@ namespace SplatViewer.Net
         public Vector3 Position => _client?.Self.SimPosition ?? Vector3.Zero;
         public UUID AgentId => _client?.Self.AgentID ?? UUID.Zero;
 
+        // Resolves the current simulator's GetTexture capability URL for an asset UUID.
+        public string TextureUrl(UUID assetId)
+        {
+            if (assetId == UUID.Zero) return null;
+            var cap = _client?.Network.CurrentSim?.Caps?.CapabilityURI("GetTexture");
+            if (cap == null) return null;
+            var baseStr = cap.ToString();
+            var sep = baseStr.Contains("?") ? "&" : "?";
+            return $"{baseStr}{sep}texture_id={assetId}";
+        }
+
+        // Samples the current simulator's terrain heightmap in metres (returns false if no patch yet).
+        public bool TryTerrainHeight(int x, int y, out float height)
+        {
+            height = 20f;
+            var sim = _client?.Network.CurrentSim;
+            if (sim?.Terrain == null) return false;
+            x = Math.Clamp(x, 0, 255);
+            y = Math.Clamp(y, 0, 255);
+            var patch = sim.Terrain[x / 16 + (y / 16) * 16];
+            if (patch?.Data == null) return false;
+            var idx = (x % 16) + (y % 16) * 16;
+            if (idx < 0 || idx >= patch.Data.Length) return false;
+            height = patch.Data[idx];
+            return true;
+        }
+
         // Every avatar the current sim has told us about: id, name, position.
         public IEnumerable<(UUID id, string name, Vector3 pos)> Avatars()
         {

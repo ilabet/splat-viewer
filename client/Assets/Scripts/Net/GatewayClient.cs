@@ -24,7 +24,7 @@ namespace SplatViewer.Net
 
         public GatewayClient(string baseUrl, string device)
         {
-            _base = (baseUrl ?? "https://viewer.socialsplat.online").TrimEnd('/');
+            _base = (baseUrl ?? "https://social-splat-mobile.up.railway.app").TrimEnd('/');
             _device = device;
         }
 

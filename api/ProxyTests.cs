@@ -1,4 +1,4 @@
-// Tests for the texture proxy: what it accepts, what it refuses, and what it produces.
+// Tests for the texture proxy: what it accepts, what it refuses, JPEG2000 decode, and ASTC/RGBA output.
 // Run: dotnet run -- --selftest
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -31,22 +31,20 @@ public static class ProxyTests
         Check("etc2 maps", TextureFormat.TryParse("etc2", out f) && f == TextureFormat.Etc2Rgba);
         Check("unknown format refused", !TextureFormat.TryParse("webp", out _));
 
-        // Downscale + container: 2048 px in, 256 px out, and the payload is a valid SPTX.
+        // Downscale + container: 2048 px in, 256 px out, RGBA8 SPTX.
         using (var big = new Image<Rgba32>(2048, 1024, new Rgba32(200, 40, 120, 255)))
         using (var ms = new MemoryStream())
         {
             big.SaveAsPng(ms);
-            var src = ms.ToArray();
-            var small = EncodeLikeProxy(src, 256);
+            var res = EncodeLikeProxy(ms.ToArray(), 256, TextureFormat.Rgba8);
+            var small = res.Payload;
             var w = BitConverter.ToUInt16(small, 7);
             var h = BitConverter.ToUInt16(small, 9);
             var magic = System.Text.Encoding.ASCII.GetString(small, 0, 4);
             Check("magic is SPTX", magic == "SPTX", magic);
-            // ResizeMode.Max fits the longest side into `size`: 2048x1024 -> 256x128.
             Check("2048x1024 becomes 256x128", w == 256 && h == 128, $"{w}x{h}");
-            // header is 17 bytes (4 magic + 2 version + 1 format + 2 w + 2 h + 1 mips + 1 flags + 4 length),
-            // then width*height*4 RGBA8 bytes.
             Check("payload is RGBA8 at the new size", small.Length == 17 + w * h * 4, $"{small.Length} bytes for {w}x{h}");
+            Check("format byte is RGBA8", small[6] == TextureFormat.Rgba8, small[6].ToString());
         }
 
         // A small source is never upscaled.
@@ -54,19 +52,38 @@ public static class ProxyTests
         using (var ms = new MemoryStream())
         {
             tiny.SaveAsPng(ms);
-            var outBytes = EncodeLikeProxy(ms.ToArray(), 1024);
-            var w = BitConverter.ToUInt16(outBytes, 7);
+            var res = EncodeLikeProxy(ms.ToArray(), 1024, TextureFormat.Rgba8);
+            var w = BitConverter.ToUInt16(res.Payload, 7);
             Check("64 px source stays 64 px", w == 64, w.ToString());
+        }
+
+        // Real ASTC block encoding (when astcenc is installed in the container).
+        if (AssetProxy.AstcAvailable)
+        {
+            using var img = new Image<Rgba32>(128, 128, new Rgba32(90, 140, 210, 255));
+            var r4 = AssetProxy.Encode(img, TextureFormat.Astc4x4);
+            var expected4 = (128 / 4) * (128 / 4) * 16; // 16384 bytes vs 65536 RGBA8 (75% smaller)
+            Check("ASTC 4x4 encodes to exact block size", r4.Format == TextureFormat.Astc4x4 && r4.Payload.Length == 17 + expected4,
+                $"{r4.Payload.Length - 17} bytes (expected {expected4})");
+
+            var r6 = AssetProxy.Encode(img, TextureFormat.Astc6x6);
+            var bx = (128 + 5) / 6;
+            var expected6 = bx * bx * 16;
+            Check("ASTC 6x6 encodes to exact block size", r6.Format == TextureFormat.Astc6x6 && r6.Payload.Length == 17 + expected6,
+                $"{r6.Payload.Length - 17} bytes (expected {expected6})");
+        }
+        else
+        {
+            Console.WriteLine("INFO  astcenc not present on host; ASTC block test skipped (falls back to RGBA8)");
         }
 
         Console.WriteLine(fails == 0 ? "all texture proxy tests passed" : $"{fails} failed");
         return fails;
     }
 
-    // The same resize+container the proxy runs, exposed for the test without an HTTP fetch.
-    static byte[] EncodeLikeProxy(byte[] source, int size)
+    static TextureResult EncodeLikeProxy(byte[] source, int size, int format)
     {
-        using var image = Image.Load<Rgba32>(source);
+        using var image = AssetProxy.DecodeImage(source);
         var target = Math.Min(size, Math.Max(image.Width, image.Height));
         if (target < Math.Max(image.Width, image.Height))
             image.Mutate(x => x.Resize(new ResizeOptions
@@ -77,21 +94,6 @@ public static class ProxyTests
                 Sampler = KnownResamplers.Lanczos3,
                 Compand = true,
             }));
-        using var ms = new MemoryStream();
-        using (var w = new BinaryWriter(ms, System.Text.Encoding.ASCII, true))
-        {
-            w.Write(System.Text.Encoding.ASCII.GetBytes("SPTX"));
-            w.Write((ushort)1);
-            w.Write((byte)TextureFormat.Astc4x4);
-            w.Write((ushort)image.Width);
-            w.Write((ushort)image.Height);
-            w.Write((byte)1);
-            w.Write((byte)0);
-            var px = new byte[image.Width * image.Height * 4];
-            image.CopyPixelDataTo(px);
-            w.Write((uint)px.Length);
-            w.Write(px);
-        }
-        return ms.ToArray();
+        return AssetProxy.Encode(image, format);
     }
 }

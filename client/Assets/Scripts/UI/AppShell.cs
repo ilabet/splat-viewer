@@ -27,7 +27,7 @@ using UUID = LibreMetaverse.UUID;
 
 namespace SplatViewer.UI
 {
-    public enum Sheet { None, People, Places, Inventory, Conversations, Search, Look, Settings }
+    public enum Sheet { None, People, Places, Inventory, Conversations, Search, Look, Settings, Splat }
 
     public sealed class AppShell : MonoBehaviour
     {
@@ -69,6 +69,7 @@ namespace SplatViewer.UI
             (Sheet.Places,        "Places",  "\u25C9"),
             (Sheet.Conversations, "Chat",    "\u2709"),
             (Sheet.Inventory,     "Items",   "\u25A4"),
+            (Sheet.Splat,         "Splat",   "\u2726"),
             (Sheet.Look,          "Studio",  "\u2699"),
         };
 
@@ -181,6 +182,7 @@ namespace SplatViewer.UI
         public void BuildControls(SplatViewer.Input.ViewerInput rig)
         {
             _rig = rig;
+            if (_rig != null) _rig.Layout = SplatViewer.Input.ControlLayout.Load();
             var baseGo = new GameObject("Stick", typeof(RectTransform), typeof(Image));
             baseGo.transform.SetParent(_canvas.transform, false);
             _stickBase = baseGo.GetComponent<RectTransform>();
@@ -216,6 +218,26 @@ namespace SplatViewer.UI
                 if (_rig != null) _rig.RunHeld = _run;      // the toggle holds, the stick does not have to be pegged
             }, 110f);
             PadButton("Sit", new Vector2(-230f, 260f), () => Session?.SitOrStand(), 110f);
+            ApplyControlLayout();
+        }
+
+        void SetControlMode(SplatViewer.Input.ControlMode mode)
+        {
+            if (_rig == null) return;
+            _rig.Layout.Mode = mode;
+            _rig.Layout.Save();
+            ApplyControlLayout();
+            Refresh(true);
+        }
+
+        void ApplyControlLayout()
+        {
+            if (_rig == null || _stickBase == null) return;
+            var flip = _rig.Layout.FlipThumbstick;
+            _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(flip ? 1f : 0f, 0f);
+            _stickBase.anchoredPosition = new Vector2(flip ? -230f : 230f, 400f);
+            _stickHome = _stickBase.anchoredPosition;
+            _stickBase.gameObject.SetActive(Open == Sheet.None && _rig.Layout.Mode != SplatViewer.Input.ControlMode.ClickToMove);
         }
 
         SplatViewer.Input.ViewerInput _rig;
@@ -451,6 +473,7 @@ namespace SplatViewer.UI
         public void Close()
         {
             Open = Sheet.None;
+            SplatScreen.HideOverlay();
             _sheet.gameObject.SetActive(false);
             _dock.SetActive(true);
             SetControlsVisible(true);
@@ -640,9 +663,10 @@ namespace SplatViewer.UI
 
             // The cards count what the grid actually reports: who is in the region with you, how many
             // landmarks you have, and what is unread. A card with nothing to say says so.
-            Card(strip.transform, "PEOPLE", PeopleCaption(), 1.6f, Sheet.People);
+            Card(strip.transform, "PEOPLE", PeopleCaption(), 1.4f, Sheet.People);
             Card(strip.transform, "PLACES", LandmarkCaption(), 1f, Sheet.Places);
-            Card(strip.transform, "CHAT", Center != null && Center.UnreadCount > 0 ? $"{Center.UnreadCount} new" : "Messages", 1.6f, Sheet.Conversations);
+            Card(strip.transform, "CHAT", Center != null && Center.UnreadCount > 0 ? $"{Center.UnreadCount} new" : "Messages", 1.4f, Sheet.Conversations);
+            Card(strip.transform, "SPLAT", "HUD & Coins", 1.2f, Sheet.Splat);
         }
 
         // One card: a tag ribbon on its corner, a picture area, a caption band. Tapping it opens the
@@ -839,7 +863,27 @@ namespace SplatViewer.UI
                 case Sheet.Search: BuildSearch(); break;
                 case Sheet.Look: Studio?.Open(); Close(); break;
                 case Sheet.Settings: BuildSettings(); break;
+                case Sheet.Splat: BuildSplat(); break;
             }
+        }
+
+        void BuildSplat()
+        {
+            var nav = Row("Social Splat HUD", "Coins, shop, news & life HUD");
+            TextButton(nav, "Back", () => SplatScreen.GoBackOverlay(), Dim, 24, 130f);
+            TextButton(nav, "HUD", () => OpenSplatPage("/hud-screen"), Accent, 24, 130f);
+            TextButton(nav, "Shop", () => OpenSplatPage("/shop"), Dim, 24, 130f);
+            TextButton(nav, "News", () => OpenSplatPage("/news"), Dim, 24, 130f);
+            OpenSplatPage("/hud-screen");
+        }
+
+        void OpenSplatPage(string path)
+        {
+            var url = SplatScreen.DefaultSite + (path.StartsWith("/") ? path : "/" + path);
+            // Position native Android WebView below the sheet header & nav bar.
+            var top = Mathf.RoundToInt(Screen.height * 0.24f);
+            var rect = new Rect(0f, top, Screen.width, Mathf.Max(200f, Screen.height - top));
+            SplatScreen.ShowOverlay(url, rect);
         }
 
         // ---- the sheets -------------------------------------------------------------------------
@@ -1059,6 +1103,23 @@ namespace SplatViewer.UI
             Toggle("High quality textures", Session.HighQualityTextures, on => Session.HighQualityTextures = on);
 
             Section("Controls");
+            var mode = _rig != null ? _rig.Layout.Mode : SplatViewer.Input.ControlMode.Hybrid;
+            var modeRow = Row("Movement mode", mode.ToString());
+            TextButton(modeRow, "Hybrid", () => SetControlMode(SplatViewer.Input.ControlMode.Hybrid),
+                mode == SplatViewer.Input.ControlMode.Hybrid ? Accent : Dim, 24, 150f);
+            TextButton(modeRow, "Stick", () => SetControlMode(SplatViewer.Input.ControlMode.Thumbstick),
+                mode == SplatViewer.Input.ControlMode.Thumbstick ? Accent : Dim, 24, 140f);
+            TextButton(modeRow, "Tap", () => SetControlMode(SplatViewer.Input.ControlMode.ClickToMove),
+                mode == SplatViewer.Input.ControlMode.ClickToMove ? Accent : Dim, 24, 120f);
+            if (_rig != null)
+            {
+                Toggle("Left-handed stick", _rig.Layout.FlipThumbstick, on =>
+                {
+                    _rig.Layout.FlipThumbstick = on;
+                    _rig.Layout.Save();
+                    ApplyControlLayout();
+                });
+            }
             Toggle("Fly", false, on => Session.Fly(on));
             TextButton(_sheetBody, "Stand up / stop animating", () => Session.StopAnimating(), Dim, 28, 0f);
 
