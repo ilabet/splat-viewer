@@ -97,6 +97,7 @@ namespace SplatViewer.UI
         // ---- the frame ------------------------------------------------------------------------
         void BuildCanvas()
         {
+            if (_canvas != null && _safeRoot != null) return;
             var go = new GameObject("Shell", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             go.transform.SetParent(transform, false);
             _canvas = go.GetComponent<Canvas>();
@@ -209,6 +210,9 @@ namespace SplatViewer.UI
 
         public void BuildControls(SplatViewer.Input.ViewerInput rig)
         {
+            Face ??= Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf")
+                     ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
+            BuildCanvas();
             _rig = rig;
             if (_rig != null) _rig.Layout = SplatViewer.Input.ControlLayout.Load();
             var baseGo = new GameObject("Stick", typeof(RectTransform), typeof(Image));
