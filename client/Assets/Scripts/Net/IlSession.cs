@@ -1,4 +1,4 @@
-// Splat Viewer - the Second Life protocol side, isolated behind one small bridge.
+// Social Splat Mobile - the Second Life protocol side, isolated behind one small bridge.
 //
 // The LibreMetaverse assemblies are the package's net481 builds, copied into
 // Assets/Plugins/libremetaverse by ci/fetch-libremetaverse.sh. The netstandard2.1 builds cannot be
@@ -229,8 +229,12 @@ namespace SplatViewer.Net
             p.MAC = mac;                                   // the device's own MAC (Policy 2.c)
             p.UserAgent = $"SplatViewer/{Release.Version} ({Release.VersionId})";
             p.AgreeToTos = true;
-            p.Options.Add($"token_type={ticket.TokenType}");
-            p.Options.Add($"token={ticket.Token}");
+            // The token pair goes in the fields the login server actually reads. Options[] is only
+            // for extras; putting the token there is why a login would be refused.
+            p.Token = ticket.Token;
+            p.ReadCritical = true;
+            if (!string.IsNullOrEmpty(ticket.TokenType))
+                p.Options.Add($"token_type={ticket.TokenType}");
 
             var done = new TaskCompletionSource<bool>();
             void OnProgress(object _, LoginProgressEventArgs e)
@@ -450,13 +454,24 @@ namespace SplatViewer.Net
         public void SetPresence(bool away, bool busy)
         {
             Away = away; Busy = busy;
-            // Away is shown to other people through the grid's own auto-response.
+            // The grid's own away flag is what a friend's list reads: Away is true when either is set,
+            // Busy only when busy. The away message is the text other people get back, so it says which.
             try
             {
-                if (away) _client.Self.InstantMessage(AgentName ?? "You", AgentId, "Away", UUID.Zero,
-                    InstantMessageDialog.BusyAutoResponse, InstantMessageOnline.Online, Position, RegionId, new byte[0]);
+                // This build of LibreMetaverse has no SetAgentAway: the grid learns your presence
+                // from the auto-response, and a friend's list reads that same flag.
+                var message = busy ? "Busy" : away ? "Away" : "";
+                if (away || busy)
+                    _client.Self.InstantMessage(AgentName ?? "You", AgentId, message, UUID.Zero,
+                        InstantMessageDialog.BusyAutoResponse, InstantMessageOnline.Online, Position, RegionId, new byte[0]);
+                else
+                    _client.Self.InstantMessage(AgentName ?? "You", AgentId, "", UUID.Zero,
+                        InstantMessageDialog.BusyAutoResponse, InstantMessageOnline.Online, Position, RegionId, new byte[0]);
             }
-            catch { }
+            catch (Exception e)
+            {
+                Alert?.Invoke("Presence: " + e.Message);
+            }
         }
 
         // ---- muting --------------------------------------------------------------------------

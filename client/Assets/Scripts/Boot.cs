@@ -1,4 +1,4 @@
-// Splat Viewer - takes the app from the login screen into the world.
+// Social Splat Mobile - takes the app from the login screen into the world.
 //
 // It is on the Login object, so the first scene has it. When the sign-in succeeds it loads the World
 // scene, finds the viewer camera and wires the live session to it (WorldView, TextureProxy, camera
@@ -25,12 +25,12 @@ namespace SplatViewer
             _login = GetComponent<LoginScreen>();
             if (_login == null) _login = gameObject.AddComponent<LoginScreen>();
             _login.OnLoggedIn = OnLoggedIn;
-            _login.OnError = msg => Debug.LogWarning("Splat Viewer: " + msg);
+            _login.OnError = msg => Debug.LogWarning("Social Splat Mobile: " + msg);
         }
 
         void OnLoggedIn(LoginResult result)
         {
-            Debug.Log($"Splat Viewer: in world as {result.Avatar} in {result.RegionName}");
+            Debug.Log($"Social Splat Mobile: in world as {result.Avatar} in {result.RegionName}");
             // Give the login screen a moment to show "In world as ..." before the world appears.
             _ = EnterWorld();
         }
@@ -39,7 +39,7 @@ namespace SplatViewer
         {
             await Task.Delay(600);
             var load = SceneManager.LoadSceneAsync(WorldBuildIndex);
-            if (load == null) { Debug.LogError($"Splat Viewer: {WorldScene} scene is not in the build."); return; }
+            if (load == null) { Debug.LogError($"Social Splat Mobile: {WorldScene} scene is not in the build."); return; }
             load.completed += _ => WireWorld();
         }
 
@@ -47,7 +47,7 @@ namespace SplatViewer
         void WireWorld()
         {
             var session = PlayerSession.Current?.Client;
-            if (session == null) { Debug.LogError("Splat Viewer: no session to give the world."); return; }
+            if (session == null) { Debug.LogError("Social Splat Mobile: no session to give the world."); return; }
 
             var cam = Camera.main;
             if (cam == null)
@@ -84,6 +84,8 @@ namespace SplatViewer
             var lod = Object.FindAnyObjectByType<SplatViewer.World.LodRings>();
             if (lod == null) lod = new GameObject("LOD").AddComponent<SplatViewer.World.LodRings>();
             lod.Viewer = cam;
+            var bodiesForLod = Object.FindAnyObjectByType<SplatViewer.Avatar.AvatarBodies>();
+            if (bodiesForLod != null) bodiesForLod.Rings = lod;
             if (worldView != null) worldView.Lod = lod;
 
             // Avatars with their real bakes and proportions.
@@ -100,6 +102,7 @@ namespace SplatViewer
             shell.Session = session;
             shell.Viewer = cam;
             shell.Lighting = light;
+            shell.Bodies = bodies;                  // the home screen frames your own avatar
 
             // The two presets: the same world drawn two ways, chosen in Settings.
             var preset = Object.FindAnyObjectByType<SplatViewer.World.ViewerPreset>();

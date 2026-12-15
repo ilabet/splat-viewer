@@ -1,4 +1,4 @@
-// Splat Viewer - what other people look like.
+// Social Splat Mobile - what other people look like.
 //
 // The grid does not send a mesh for an avatar. It sends a texture entry (one baked texture per body
 // region), a list of visual parameters (height, body shape, face) and a list of attachments. This
@@ -95,6 +95,7 @@ namespace SplatViewer.Avatar
         public Camera Viewer;
         public int MaxAvatars = 64;
         public float NameTagDistance = 40f;
+        public SplatViewer.World.LodRings Rings;      // distance decides how much of a body is drawn
 
         readonly Dictionary<UUID, Look> _looks = new();
         readonly Stack<GameObject> _pool = new();
@@ -182,6 +183,13 @@ namespace SplatViewer.Avatar
             return l;
         }
 
+        // Where a given avatar's body is in the world, or null if it is not drawn (not here yet, or
+        // too far to be worth drawing). The home screen uses this to frame your own avatar.
+        public Transform RootOf(UUID id)
+        {
+            return _looks.TryGetValue(id, out var l) && l.Root != null ? l.Root.transform : null;
+        }
+
         void Drop(UUID id)
         {
             if (!_looks.TryGetValue(id, out var l)) return;
@@ -190,6 +198,14 @@ namespace SplatViewer.Avatar
         }
 
         // ---- the figure ---------------------------------------------------------------------
+        // How much of a body to draw: near keeps every part, mid keeps the torso and head, far is a
+        // single silhouette, so a crowd stays readable and a phone stays cool.
+        int DetailFor(Look l)
+        {
+            if (Rings == null || l.Root == null) return 2;
+            return SplatViewer.World.LodRings.AvatarDetail(Rings.Of(l.Data.Id));
+        }
+
         void Rebuild(Look l)
         {
             if (l.Root == null)
@@ -210,7 +226,7 @@ namespace SplatViewer.Avatar
             Set(l, "mTorso", new Vector3(shoulder * 2f, torso, shoulder * 1.2f), new Vector3(0, leg + torso * 0.5f, 0));
             Set(l, "mHead", new Vector3(head * 0.9f, head, head * 0.9f), new Vector3(0, leg + torso + head * 0.5f, 0));
             Set(l, "mSkull", new Vector3(head * 0.95f, head * 0.55f, head * 0.95f), new Vector3(0, leg + torso + head * 0.92f, 0));
-            if (l.Tag) l.Tag.transform.localPosition = new Vector3(0, leg + torso + head + 0.35f, 0);
+            if (l.Tag) l.Tag.transform.parent.localPosition = new Vector3(0, leg + torso + head + 0.32f, 0);
         }
 
         void Set(Look l, string part, Vector3 size, Vector3 at)
@@ -235,14 +251,48 @@ namespace SplatViewer.Avatar
         {
             var root = new GameObject("Avatar");
             root.transform.SetParent(transform, false);
+
+            // The name plate: a soft dark pill behind white text, so a name reads over any world and
+            // never looks like a debug label. It turns to face the camera every frame.
             var tag = new GameObject("name");
             tag.transform.SetParent(root.transform, false);
-            l.Tag = tag.AddComponent<TextMesh>();
-            l.Tag.characterSize = 0.12f;
+            var plate = tag.AddComponent<MeshRenderer>();
+            plate.sharedMaterial = new Material(Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Color"))
+            { color = SplatViewer.UI.Theme.Plate, name = "name plate" };
+            plate.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            plate.receiveShadows = false;
+            var quad = tag.AddComponent<MeshFilter>();
+            quad.sharedMesh = PlateMesh();
+            tag.transform.localScale = new Vector3(1.6f, 0.34f, 1f);
+
+            var text = new GameObject("text");
+            text.transform.SetParent(tag.transform, false);
+            text.transform.localPosition = new Vector3(0f, 0f, -0.01f);
+            l.Tag = text.AddComponent<TextMesh>();
+            l.Tag.characterSize = 0.22f;
             l.Tag.fontSize = 48;
             l.Tag.anchor = TextAnchor.MiddleCenter;
-            l.Tag.color = Color.white;
+            l.Tag.color = new Color(1f, 1f, 1f, 0.95f);
+
+            // A collider on the plate means a tap on a name is a tap on that person.
+            var hit = tag.AddComponent<BoxCollider>();
+            hit.size = new Vector3(1f, 1f, 0.2f);
+            var target = tag.AddComponent<AvatarTap>();
+            target.Id = l.Data.Id;
             return root;
+        }
+
+        static Mesh _plate;
+        static Mesh PlateMesh()
+        {
+            if (_plate != null) return _plate;
+            _plate = new Mesh { name = "plate" };
+            _plate.vertices = new[] { new Vector3(-0.5f,-0.5f,0), new Vector3(0.5f,-0.5f,0),
+                                      new Vector3(-0.5f,0.5f,0), new Vector3(0.5f,0.5f,0) };
+            _plate.uv = new[] { new Vector2(0,0), new Vector2(1,0), new Vector2(0,1), new Vector2(1,1) };
+            _plate.triangles = new[] { 0, 2, 1, 2, 3, 1 };
+            _plate.RecalculateNormals();
+            return _plate;
         }
 
         // Position, name and the baked textures.
@@ -260,7 +310,26 @@ namespace SplatViewer.Avatar
             {
                 l.Tag.text = l.Data.Name ?? "Avatar";
                 var near = !Viewer || Vector3.Distance(Viewer.transform.position, l.Root.transform.position) < NameTagDistance;
-                l.Tag.gameObject.SetActive(near);
+                var plate = l.Tag.transform.parent.gameObject;
+                if (plate.activeSelf != near) plate.SetActive(near);
+                if (near && Viewer)
+                {
+                    // Billboard: the plate always faces the camera, so a name is never edge-on.
+                    var to = Viewer.transform.position - plate.transform.position;
+                    plate.transform.rotation = Quaternion.LookRotation(-to.normalized, Vector3.up);
+                    var d = to.magnitude;
+                    var s = Mathf.Clamp(d * 0.06f, 0.7f, 2.2f);
+                    plate.transform.localScale = new Vector3(s, s * 0.21f, 1f);
+                }
+            }
+
+            // Distance detail: the head and torso are always drawn, the rest only when near.
+            var detail = DetailFor(l);
+            foreach (var kv in l.Parts)
+            {
+                if (kv.Value == null) continue;
+                var keep = detail >= 2 || kv.Key == "mHead" || kv.Key == "mSkull" || kv.Key == "mTorso";
+                if (kv.Value.gameObject.activeSelf != keep) kv.Value.gameObject.SetActive(keep);
             }
 
             if (!l.Data.HasBody) return;

@@ -26,7 +26,17 @@ builder.Services.AddCors(c => c.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAn
 var app = builder.Build();
 app.UseCors();
 
+// A container host gives the port in PORT; listen on it on every interface, and on the plain
+// HTTP port the Dockerfile expects. Done in code so it works whatever the launch command is.
+var port = Environment.GetEnvironmentVariable("PORT");
+if (!string.IsNullOrWhiteSpace(port) && int.TryParse(port, out var p))
+    app.Urls.Add($"http://0.0.0.0:{p}");
+if (app.Urls.Count == 0)
+    app.Urls.Add("http://0.0.0.0:8080");
+
 static string Device(HttpContext ctx) => ctx.Request.Headers["X-Device"].ToString();
+
+app.MapGet("/", () => Results.Redirect("/health"));
 
 app.MapGet("/health", () => Results.Ok(new
 {

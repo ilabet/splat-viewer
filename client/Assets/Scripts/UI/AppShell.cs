@@ -1,4 +1,4 @@
-// Splat Viewer - the app shell.
+// Social Splat Mobile - the app shell.
 //
 // Aurora Viewer's shape, rebuilt for a phone: one persistent world view with sheets that slide over
 // it, a dock at the bottom instead of a menu bar, a top bar that shows where you are, and a single
@@ -39,16 +39,21 @@ namespace SplatViewer.UI
         public AvatarStudio Studio;
 
         public Font Face;                       // one font for the whole shell
-        public Color Ink = new Color(0.96f, 0.97f, 1f);
-        public Color Dim = new Color(0.68f, 0.72f, 0.84f);
-        public Color Accent = new Color(0.55f, 0.42f, 1f);
-        public Color SheetTint = new Color(0.06f, 0.07f, 0.12f, 0.96f);
-        public Color BarTint = new Color(0.04f, 0.05f, 0.09f, 0.78f);
+        // The interface has no colour of its own: see UI/Theme.cs.
+        public Color Ink => Theme.Primary;
+        public Color Dim => Theme.Secondary;
+        public Color Accent => Theme.Accent;
+        public Color SheetTint => Theme.Surface;
+        public Color BarTint => Theme.Scrim;
 
         public Sheet Open { get; private set; }
         public readonly List<string> Notices = new List<string>();
 
         public MessageCenter Center;
+        public SplatViewer.Avatar.AvatarBodies Bodies;   // the home screen frames your own body
+        AvatarPreview _preview;
+        GameObject _strip;
+        float _stripOffset, _stripTarget;
 
         Canvas _canvas;
         public Canvas CanvasRoot => _canvas;
@@ -75,12 +80,14 @@ namespace SplatViewer.UI
             BuildTopBar();
             BuildDock();
             BuildSheet();
+            BuildHome();
             if (Session != null)
             {
                 Session.Chat += OnChat;
                 Session.Alert += OnAlert;
                 Session.TeleportProgress += OnTeleport;
                 Session.IMArrived += OnImArrived;
+                SplatViewer.Avatar.AvatarTap.Tapped += OpenPerson;
             }
         }
 
@@ -104,6 +111,29 @@ namespace SplatViewer.UI
             }
         }
 
+        // The wordmark: SOCIAL in blush, SPLAT ! in lilac, on the brand grey. It is the app's one
+        // piece of decoration and it is the same mark the web uses.
+        Text Wordmark(Transform parent)
+        {
+            var go = new GameObject("wordmark", typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(Theme.Gutter, -14f);
+            rt.sizeDelta = new Vector2(560f, 60f);
+            var t = go.AddComponent<Text>();
+            t.font = Face;
+            t.fontSize = Theme.Title - 2;
+            t.fontStyle = FontStyle.Bold;
+            t.alignment = TextAnchor.MiddleLeft;
+            t.supportRichText = true;
+            t.raycastTarget = false;
+            t.color = Theme.Blush;
+            t.text = $"<color=#FFB8CC>SOCIAL</color> <color=#CCB3F2>SPLAT !</color>";
+            return t;
+        }
+
         void BuildTopBar()
         {
             var bar = Panel(_canvas.transform, "Top bar", BarTint);
@@ -114,14 +144,14 @@ namespace SplatViewer.UI
             rt.sizeDelta = new Vector2(0f, 132f);
             rt.anchoredPosition = Vector2.zero;
 
-            _where = Label(bar.transform, "where", "", 34, Ink, TextAnchor.MiddleLeft);
+            _where = Label(bar.transform, "where", "", Theme.Small, Ink, TextAnchor.MiddleLeft);
             var wr = _where.rectTransform;
             wr.anchorMin = new Vector2(0f, 0f);
             wr.anchorMax = new Vector2(0.62f, 1f);
             wr.offsetMin = new Vector2(28f, 0f);
             wr.offsetMax = Vector2.zero;
 
-            _status = Label(bar.transform, "status", "", 26, Dim, TextAnchor.MiddleRight);
+            _status = Label(bar.transform, "status", "", Theme.Tiny, Dim, TextAnchor.MiddleRight);
             var sr = _status.rectTransform;
             sr.anchorMin = new Vector2(0.62f, 0f);
             sr.anchorMax = new Vector2(1f, 1f);
@@ -170,19 +200,88 @@ namespace SplatViewer.UI
             _stickHome = _stickBase.anchoredPosition;
             _controls.Add(baseGo);
 
+            BuildChatBar();
+
             // Jump on the pad's centre, Fly and Run above and below it.
-            PadButton("Jump", new Vector2(-230f, 430f), () => _rig?.Jump?.Invoke(), 150f);
+            PadButton("Jump", new Vector2(-230f, 430f), () => { _rig?.Jump?.Invoke(); }, 150f);
             PadButton("Fly", new Vector2(-230f, 600f), () =>
             {
                 _fly = !_fly;
                 Session?.Fly(_fly);
                 if (_rig != null) _rig.Flying = _fly;
             }, 120f);
-            PadButton("Run", new Vector2(-390f, 300f), () => _run = !_run, 110f);
+            PadButton("Run", new Vector2(-390f, 300f), () =>
+            {
+                _run = !_run;
+                if (_rig != null) _rig.RunHeld = _run;      // the toggle holds, the stick does not have to be pegged
+            }, 110f);
             PadButton("Sit", new Vector2(-230f, 260f), () => Session?.SitOrStand(), 110f);
         }
 
         SplatViewer.Input.ViewerInput _rig;
+
+        // ---- typing without leaving the world ----------------------------------------------
+        // The bar at the bottom of the world: tap it and the phone keyboard comes up, type, send.
+        // It is not a sheet, so the stick and the pad keep working while you talk.
+        InputField _sayField;
+        GameObject _chatBar;
+
+        void BuildChatBar()
+        {
+            _chatBar = Panel(_canvas.transform, "say", new Color(0f, 0f, 0f, 0.42f));
+            var rt = _chatBar.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(1f, 0f);
+            rt.pivot = new Vector2(0.5f, 0f);
+            rt.sizeDelta = new Vector2(0f, 100f);
+            rt.anchoredPosition = new Vector2(0f, 182f);
+
+            var holder = Panel(_chatBar.transform, "field", Theme.Fill);
+            var hr = holder.GetComponent<RectTransform>();
+            hr.anchorMin = new Vector2(0f, 0f);
+            hr.anchorMax = new Vector2(1f, 1f);
+            hr.offsetMin = new Vector2(Theme.Gutter, 10f);
+            hr.offsetMax = new Vector2(-Theme.Gutter - 130f, -10f);
+
+            _sayField = Input(holder.transform, "Say something\u2026", "");
+            var ir = _sayField.GetComponent<RectTransform>();
+            ir.anchorMin = Vector2.zero;
+            ir.anchorMax = Vector2.one;
+            ir.offsetMin = ir.offsetMax = Vector2.zero;
+            _sayField.GetComponent<LayoutElement>().preferredHeight = -1f;
+            PhoneInput.Prepare(_sayField);
+            _sayField.onEndEdit.AddListener(_ => SendSay());
+            _sayField.onSubmit.AddListener(_ => SendSay());
+
+            var send = TextButton(_chatBar.transform, "Send", SendSay, Accent, Theme.Body);
+            var sr = send.GetComponent<RectTransform>();
+            sr.anchorMin = new Vector2(1f, 0f);
+            sr.anchorMax = new Vector2(1f, 1f);
+            sr.pivot = new Vector2(1f, 0.5f);
+            sr.sizeDelta = new Vector2(130f, 0f);
+            sr.anchoredPosition = new Vector2(-Theme.Gutter, 0f);
+
+            _controls.Add(_chatBar);
+            SetControlsVisible(true);
+        }
+
+        void SendSay()
+        {
+            if (_sayField == null) return;
+            var text = (_sayField.text ?? "").Trim();
+            if (text.Length == 0) return;
+            Session?.Say(text);
+            _sayField.text = "";
+            _sayField.DeactivateInputField();
+        }
+
+        // A second finger on the pad while the stick is held is a jump: you keep moving while you
+        // hop, which is how a phone game feels. The stick finger is never stolen by the pad.
+        void JumpWhileMoving()
+        {
+            if (_rig == null) return;
+            if (_stickFinger >= 0) _rig.Jump?.Invoke();
+        }
 
         void PadButton(string label, Vector2 at, Action click, float size)
         {
@@ -253,12 +352,12 @@ namespace SplatViewer.UI
 
         void BuildDock()
         {
-            _dock = Panel(_canvas.transform, "Dock", BarTint);
+            _dock = Panel(_canvas.transform, "Dock", new Color(0f, 0f, 0f, 0.34f));
             var rt = _dock.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0f, 0f);
             rt.anchorMax = new Vector2(1f, 0f);
             rt.pivot = new Vector2(0.5f, 0f);
-            rt.sizeDelta = new Vector2(0f, 168f);
+            rt.sizeDelta = new Vector2(0f, 176f);
             rt.anchoredPosition = Vector2.zero;
 
             var n = Dock.Length;
@@ -266,12 +365,12 @@ namespace SplatViewer.UI
             {
                 var (sheet, label, glyph) = Dock[i];
                 var shown = sheet == Sheet.Conversations && _badge > 0 ? $"{glyph}\n{label} ({_badge})" : $"{glyph}\n{label}";
-                var b = Button(_dock.transform, shown, () => Toggle(sheet), Dim, 26);
+                var b = Button(_dock.transform, shown, () => Toggle(sheet), Dim, Theme.Small);
                 var br = b.GetComponent<RectTransform>();
                 br.anchorMin = new Vector2((float)i / n, 0f);
                 br.anchorMax = new Vector2((float)(i + 1) / n, 1f);
-                br.offsetMin = new Vector2(6f, 10f);
-                br.offsetMax = new Vector2(-6f, -10f);
+                br.offsetMin = new Vector2(6f, 14f);
+                br.offsetMax = new Vector2(-6f, -14f);
             }
         }
 
@@ -281,10 +380,10 @@ namespace SplatViewer.UI
             _sheet = go.GetComponent<RectTransform>();
             _sheet.anchorMin = new Vector2(0f, 0f);
             _sheet.anchorMax = new Vector2(1f, 1f);
-            _sheet.offsetMin = new Vector2(0f, 168f);
+            _sheet.offsetMin = new Vector2(0f, 176f);
             _sheet.offsetMax = new Vector2(0f, -132f);
 
-            _title = Label(_sheet, "title", "", 44, Ink, TextAnchor.MiddleLeft);
+            _title = Label(_sheet, "title", "", Theme.Title, Ink, TextAnchor.MiddleLeft);
             var tr = _title.rectTransform;
             tr.anchorMin = new Vector2(0f, 1f);
             tr.anchorMax = new Vector2(1f, 1f);
@@ -344,6 +443,7 @@ namespace SplatViewer.UI
             _sheet.gameObject.SetActive(true);
             _dock.SetActive(false);
             SetControlsVisible(false);
+            _stickFinger = -1;                       // a sheet opening cancels any stick drag
             _title.text = sheet.ToString();
             Refresh(true);
         }
@@ -354,6 +454,7 @@ namespace SplatViewer.UI
             _sheet.gameObject.SetActive(false);
             _dock.SetActive(true);
             SetControlsVisible(true);
+            SetStick(Vector2.zero);
             Clear();
         }
 
@@ -364,7 +465,14 @@ namespace SplatViewer.UI
 
         void Update()
         {
+            if (UnityEngine.Input.GetKeyDown(KeyCode.Escape))
+            {
+                if (Open != Sheet.None) Close();
+                else if (_home == null) { _homeDismissed = false; BuildHome(); }
+            }
             UpdateStick();
+            LookDrag();
+            KeepAboveKeyboard();
             if (Session == null) return;
             var p = Session.Position;
             _where.text = $"{Session.RegionName}\n{p.X:0}, {p.Y:0}, {p.Z:0}";
@@ -377,14 +485,344 @@ namespace SplatViewer.UI
             }
         }
 
+        // Looking around: drag anywhere on the world and the camera orbits the avatar. This is the
+        // one gesture a phone user tries first, so it works without a tutorial.
+        public float OrbitYaw = 180f;
+        public float OrbitPitch = 18f;
+        public float OrbitDistance = 3.4f;
+        Vector2 _lastTouch;
+        bool _looking;
+
+        void LookDrag()
+        {
+            if (Open != Sheet.None || _home != null) return;
+            if (SplatViewer.Input.ViewerInput.Typing) { _looking = false; return; }
+            var down = UnityEngine.Input.touchCount > 0
+                ? new Vector2(UnityEngine.Input.GetTouch(0).position.x, UnityEngine.Input.GetTouch(0).position.y)
+                : (Vector2)(UnityEngine.Input.mousePosition);
+            var held = UnityEngine.Input.touchCount > 0
+                ? UnityEngine.Input.GetTouch(0).phase != TouchPhase.Ended
+                : UnityEngine.Input.GetMouseButton(0);
+            if (!held) { _looking = false; return; }
+            if (UnityEngine.EventSystems.EventSystem.current != null &&
+                UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject()) return;
+            if (!_looking) { _looking = true; _lastTouch = down; return; }
+            var d = down - _lastTouch;
+            _lastTouch = down;
+            OrbitYaw += d.x * 0.28f;
+            OrbitPitch = Mathf.Clamp(OrbitPitch - d.y * 0.22f, -12f, 62f);
+        }
+
         // Third person: the camera keeps its distance and angle, the avatar moves underneath it.
         void FollowCamera()
         {
             if (FollowTarget == null) return;
             var me = Session.Position;
             var feet = new Vector3(-me.X, me.Z, -me.Y);
-            var want = feet + Vector3.up * 2.2f;
+            var yaw = OrbitYaw * Mathf.Deg2Rad;
+            var pitch = OrbitPitch * Mathf.Deg2Rad;
+            var back = new Vector3(Mathf.Sin(yaw) * Mathf.Cos(pitch), Mathf.Sin(pitch), Mathf.Cos(yaw) * Mathf.Cos(pitch));
+            var want = feet + Vector3.up * 1.35f + back * OrbitDistance;
             FollowTarget.position = Vector3.Lerp(FollowTarget.position, want, 8f * Time.deltaTime);
+            FollowTarget.rotation = Quaternion.LookRotation((feet + Vector3.up * 1.25f) - FollowTarget.position, Vector3.up);
+        }
+
+        // The home screen follows the reference layout: one wide feature card that is the world
+        // itself, then a row of narrower cards for what is new. Nothing floats over the world until
+        // you ask for it, so the world is the picture.
+        GameObject _home;
+        bool _homeDismissed;
+
+        void BuildHome()
+        {
+            if (_homeDismissed) return;
+            _home = Panel(_canvas.transform, "Home", new Color(0f, 0f, 0f, 0f));
+            var rt = _home.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.offsetMin = new Vector2(0f, 176f);
+            rt.offsetMax = new Vector2(0f, -96f);
+            _home.transform.SetAsFirstSibling();
+
+            // A scrim that is almost nothing: the world shows through, the cards sit on it.
+            var dim = Panel(_home.transform, "dim", new Color(0f, 0f, 0f, 0.22f));
+            var dr = dim.GetComponent<RectTransform>();
+            dr.anchorMin = Vector2.zero; dr.anchorMax = Vector2.one;
+            dr.offsetMin = dr.offsetMax = Vector2.zero;
+
+            // The feature card: the play button that drops you into the world.
+            var play = Panel(_home.transform, "play", Theme.Card);
+            var pr = play.GetComponent<RectTransform>();
+            pr.anchorMin = new Vector2(0.5f, 1f);
+            pr.anchorMax = new Vector2(0.5f, 1f);
+            pr.pivot = new Vector2(0.5f, 1f);
+            pr.anchoredPosition = new Vector2(0f, -Theme.Gutter);
+            pr.sizeDelta = new Vector2(1000f, 560f);
+
+            // The picture: your own avatar, drawn by its own camera, filling the card. This is the
+            // first thing the app answers - what do I look like in here - and it is the same body the
+            // world draws, so it is what everyone else sees too.
+            _preview = GetComponent<AvatarPreview>();
+            if (_preview == null) _preview = gameObject.AddComponent<AvatarPreview>();
+            _preview.Viewer = Viewer;
+            var self = Session != null ? Session.AgentId : UUID.Zero;
+            _preview.Target = Bodies != null && self != UUID.Zero ? Bodies.RootOf(self) : null;
+            if (_preview.Target != null) _preview.Lend();
+            _preview.Attach(play.transform);
+            _preview.Show(true);
+
+            var head = Label(play.transform, "head", Session?.AgentName ?? "You", Theme.Title, Theme.Primary, TextAnchor.UpperLeft);
+            head.fontStyle = FontStyle.Bold;
+            var hr = head.rectTransform;
+            hr.anchorMin = new Vector2(0f, 1f); hr.anchorMax = new Vector2(1f, 1f);
+            hr.pivot = new Vector2(0.5f, 1f);
+            hr.offsetMin = new Vector2(30f, -86f);
+            hr.offsetMax = new Vector2(-30f, -26f);
+
+            var sub = Label(play.transform, "sub", Session?.RegionName ?? "Second Life", Theme.Small, Theme.Secondary, TextAnchor.UpperLeft);
+            var sr = sub.rectTransform;
+            sr.anchorMin = new Vector2(0f, 1f); sr.anchorMax = new Vector2(1f, 1f);
+            sr.pivot = new Vector2(0.5f, 1f);
+            sr.offsetMin = new Vector2(30f, -128f);
+            sr.offsetMax = new Vector2(-30f, -88f);
+
+            // Under the name, the state the grid knows you by. Second Life has presence and it is not
+            // decoration: it is what your friends' lists show, so the home screen offers it directly
+            // rather than hiding it in a menu.
+            var state = Panel(play.transform, "state", Theme.Fill);
+            var stt = state.GetComponent<RectTransform>();
+            stt.anchorMin = new Vector2(0f, 1f); stt.anchorMax = new Vector2(0f, 1f);
+            stt.pivot = new Vector2(0f, 1f);
+            stt.anchoredPosition = new Vector2(30f, -140f);
+            stt.sizeDelta = new Vector2(230f, 60f);
+            _presenceLabel = Label(state.transform, "t", PresenceWord(), Theme.Tiny, Theme.Primary, TextAnchor.MiddleCenter);
+            var prl = _presenceLabel.rectTransform;
+            prl.anchorMin = Vector2.zero; prl.anchorMax = Vector2.one;
+            prl.offsetMin = prl.offsetMax = Vector2.zero;
+            var presenceButton = state.AddComponent<Button>();
+            presenceButton.targetGraphic = state.GetComponent<Image>();
+            presenceButton.onClick.AddListener(CyclePresence);
+
+            // The caption band across the bottom, in the brand's pink: the one filled control on the
+            // screen, so there is no doubt where to press.
+            var enter = Panel(play.transform, "enter", Theme.AccentFill);
+            var er = enter.GetComponent<RectTransform>();
+            er.anchorMin = new Vector2(0f, 0f); er.anchorMax = new Vector2(1f, 0f);
+            er.pivot = new Vector2(0.5f, 0f);
+            er.offsetMin = new Vector2(18f, 18f);
+            er.offsetMax = new Vector2(-18f, 96f);
+            var el = Label(enter.transform, "t", "Enter " + (Session?.RegionName ?? "the world"), Theme.Body, new Color(0.11f, 0.11f, 0.12f, 1f), TextAnchor.MiddleCenter);
+            el.fontStyle = FontStyle.Bold;
+            var elr = el.rectTransform;
+            elr.anchorMin = Vector2.zero; elr.anchorMax = Vector2.one;
+            elr.offsetMin = elr.offsetMax = Vector2.zero;
+
+            var enterButton = play.AddComponent<Button>();
+            enterButton.targetGraphic = play.GetComponent<Image>();
+            enterButton.onClick.AddListener(DismissHome);
+
+            // The strip of cards underneath, in the reference's proportions: wide, narrow, wide.
+            var strip = Panel(_home.transform, "strip", new Color(0f, 0f, 0f, 0f));
+            _strip = strip;
+            _stripOffset = _stripTarget = 0f;
+            var st = strip.GetComponent<RectTransform>();
+            st.anchorMin = new Vector2(0.5f, 0f);
+            st.anchorMax = new Vector2(0.5f, 0f);
+            st.pivot = new Vector2(0.5f, 0f);
+            st.anchoredPosition = new Vector2(0f, Theme.Gutter + 8f);
+            st.sizeDelta = new Vector2(1000f, 320f);
+            var hl = strip.AddComponent<HorizontalLayoutGroup>();
+            hl.spacing = Theme.Gap;
+            hl.childForceExpandWidth = true;
+            hl.childForceExpandHeight = true;
+            hl.childControlWidth = true;
+            hl.childControlHeight = true;
+
+            // The cards count what the grid actually reports: who is in the region with you, how many
+            // landmarks you have, and what is unread. A card with nothing to say says so.
+            Card(strip.transform, "PEOPLE", PeopleCaption(), 1.6f, Sheet.People);
+            Card(strip.transform, "PLACES", LandmarkCaption(), 1f, Sheet.Places);
+            Card(strip.transform, "CHAT", Center != null && Center.UnreadCount > 0 ? $"{Center.UnreadCount} new" : "Messages", 1.6f, Sheet.Conversations);
+        }
+
+        // One card: a tag ribbon on its corner, a picture area, a caption band. Tapping it opens the
+        // sheet it stands for, and the home screen goes away so the world is unobstructed.
+        void Card(Transform parent, string tag, string caption, float weight, Sheet sheet)
+        {
+            var card = Panel(parent, tag, Theme.Card);
+            card.AddComponent<LayoutElement>().flexibleWidth = weight;
+
+            // The picture area, above the caption band: a tint that says what the card is about, so a
+            // card is never an empty grey box. Blush for the people you are with, lilac for the places,
+            // neither for the chat, which has its own badge.
+            var art = Panel(card.transform, "art", ArtFor(tag));
+            var ar = art.GetComponent<RectTransform>();
+            ar.anchorMin = new Vector2(0f, 0f); ar.anchorMax = new Vector2(1f, 1f);
+            ar.offsetMin = new Vector2(0f, 74f);
+            ar.offsetMax = new Vector2(0f, -70f);
+            var glyph = Label(art.transform, "g", GlyphFor(tag), 74, new Color(1f, 1f, 1f, 0.30f), TextAnchor.MiddleCenter);
+            var gr2 = glyph.rectTransform;
+            gr2.anchorMin = Vector2.zero; gr2.anchorMax = Vector2.one;
+            gr2.offsetMin = gr2.offsetMax = Vector2.zero;
+
+            var ribbon = Panel(card.transform, "ribbon", Theme.Band);
+            var rr = ribbon.GetComponent<RectTransform>();
+            rr.anchorMin = new Vector2(0f, 1f); rr.anchorMax = new Vector2(0f, 1f);
+            rr.pivot = new Vector2(0f, 1f);
+            rr.anchoredPosition = new Vector2(14f, -14f);
+            rr.sizeDelta = new Vector2(210f, 46f);
+            var rl = Label(ribbon.transform, "t", tag, Theme.Ribbon, Theme.Blush, TextAnchor.MiddleCenter);
+            var rlr = rl.rectTransform;
+            rlr.anchorMin = Vector2.zero; rlr.anchorMax = Vector2.one;
+            rlr.offsetMin = rlr.offsetMax = Vector2.zero;
+            rl.fontStyle = FontStyle.Bold;
+
+            var band = Panel(card.transform, "band", Theme.Band);
+            var br = band.GetComponent<RectTransform>();
+            br.anchorMin = new Vector2(0f, 0f); br.anchorMax = new Vector2(1f, 0f);
+            br.pivot = new Vector2(0.5f, 0f);
+            br.anchoredPosition = Vector2.zero;
+            br.sizeDelta = new Vector2(0f, 74f);
+            var cl = Label(band.transform, "c", caption, Theme.Small, Theme.Primary, TextAnchor.MiddleLeft);
+            var clr = cl.rectTransform;
+            clr.anchorMin = Vector2.zero; clr.anchorMax = Vector2.one;
+            clr.offsetMin = new Vector2(18f, 0f);
+            clr.offsetMax = new Vector2(-18f, 0f);
+
+            // The picture area answers a thumb the way a shelf of cards does: drag it to bring the
+            // card you want to the middle, tap it to open. Nothing is hidden - every card is on the
+            // screen - the drag only lets the row slide a little so the gesture feels like something.
+            var drag = art.AddComponent<SplatViewer.UI.CardDrag>();
+            drag.OnTap = () => { DismissHome(); Toggle(sheet); };
+            drag.Moved = dx => _stripTarget += dx;
+
+            var b = card.AddComponent<Button>();
+            b.targetGraphic = card.GetComponent<Image>();
+            b.onClick.AddListener(() => { DismissHome(); Toggle(sheet); });
+        }
+
+        // How many places are remembered on this device: the landmarks sheet is a list of regions you
+        // have been to, so the card counts them the same way.
+        // Who is here, and how many of your friends are online: the two numbers a Second Life resident
+        // actually looks at. Both come from the grid's own lists, never from a guess.
+        string PeopleCaption()
+        {
+            if (Session == null) return "Who is around";
+            var here = Session.Avatars().Count();
+            var online = Session.Friends().Count(f => f.online);
+            if (online > 0) return $"{here} here \u00b7 {online} online";
+            return here == 1 ? "1 here" : $"{here} here";
+        }
+
+        string LandmarkCaption()
+        {
+            if (Session == null) return "Landmarks";
+            var n = Session.Landmarks().Count();
+            if (n > 0) return n == 1 ? "1 landmark" : $"{n} landmarks";
+            var been = Session.Visited().Count();
+            return been > 0 ? (been == 1 ? "1 place visited" : $"{been} places visited") : "Landmarks";
+        }
+
+        // A card's picture area: the brand's two colours, at the strength a card can carry.
+        static Color ArtFor(string tag)
+        {
+            switch (tag)
+            {
+                case "PEOPLE": return new Color(Theme.Blush.r, Theme.Blush.g, Theme.Blush.b, 0.22f);
+                case "PLACES": return new Color(Theme.Lilac.r, Theme.Lilac.g, Theme.Lilac.b, 0.22f);
+                default:       return new Color(1f, 1f, 1f, 0.07f);
+            }
+        }
+
+        static string GlyphFor(string tag)
+        {
+            switch (tag)
+            {
+                case "PEOPLE": return "\u263A";
+                case "PLACES": return "\u25C8";
+                default:       return "\u2709";
+            }
+        }
+
+        // The phone keyboard covers the bottom of the screen; the chat bar rides above it so you can
+        // see what you type while you type it.
+        float _keyboard;
+
+        void KeepAboveKeyboard()
+        {
+            if (_chatBar == null) return;
+            var kb = UnityEngine.TouchScreenKeyboard.visible ? UnityEngine.TouchScreenKeyboard.area.height : 0f;
+            if (Mathf.Abs(kb - _keyboard) < 1f) return;
+            _keyboard = kb;
+            var rt = _chatBar.GetComponent<RectTransform>();
+            var scale = _canvas != null && _canvas.scaleFactor > 0f ? _canvas.scaleFactor : 1f;
+            rt.anchoredPosition = new Vector2(0f, 186f + _keyboard / scale);
+            if (_stickBase != null) _stickHome = new Vector2(230f, 400f + _keyboard / scale);
+        }
+
+        // ---- presence ---------------------------------------------------------------------------
+        // The three states Second Life itself has: online, away, busy. Cycling them writes straight to
+        // the grid, so a friend's list changes the moment you tap.
+        Text _presenceLabel;
+
+        string PresenceWord()
+        {
+            if (Session == null) return "Offline";
+            if (Session.Busy) return "\u25CF Busy";
+            if (Session.Away) return "\u25CB Away";
+            return "\u25CF Online";
+        }
+
+        void CyclePresence()
+        {
+            if (Session == null) return;
+            // online -> away -> busy -> online
+            if (!Session.Away && !Session.Busy) Session.SetPresence(true, false);
+            else if (Session.Away) Session.SetPresence(false, true);
+            else Session.SetPresence(false, false);
+            if (_presenceLabel != null) _presenceLabel.text = PresenceWord();
+            if (_status != null) _status.text = "Presence: " + PresenceWord();
+        }
+
+        void DismissHome()
+        {
+            _homeDismissed = true;
+            // The preview camera goes quiet and the avatar goes back on the layer the world draws it on,
+            // so the body is still there when the home screen comes back.
+            if (_preview != null) { _preview.Show(false); _preview.Return(); }
+            if (_home) Destroy(_home);
+            _home = null;
+            SetControlsVisible(true);
+        }
+
+        // The home screen is a card you can turn: drag across it and your avatar turns, which is the
+        // whole point of a character card. A tap still means "go in", and so does the caption band.
+        float _homeDrag;
+        bool _homeTurned;
+
+        void UpdateHome()
+        {
+            if (_home == null) return;
+
+            // Your body can appear a moment after the screen does: catch it as soon as it is there.
+            if (_preview != null && _preview.Target == null && Bodies != null && Session != null && Session.AgentId != UUID.Zero)
+            {
+                var root = Bodies.RootOf(Session.AgentId);
+                if (root != null) { _preview.Target = root; _preview.Lend(); }
+            }
+
+            // The strip slides under the thumb and settles where it was let go.
+            _stripTarget = Mathf.Clamp(_stripTarget, -60f, 60f);
+            if (Mathf.Abs(_stripOffset - _stripTarget) > 0.5f)
+            {
+                _stripOffset = Mathf.Lerp(_stripOffset, _stripTarget, Time.deltaTime * 14f);
+                if (_strip != null) _strip.GetComponent<RectTransform>().anchoredPosition = new Vector2(_stripOffset, Theme.Gutter + 8f);
+            }
+        }
+
+        void LateUpdate()
+        {
+            UpdateHome();
         }
 
         // A sheet that is open refreshes in place; the list of rows is rebuilt only when it is stale.
@@ -409,7 +847,7 @@ namespace SplatViewer.UI
         {
             foreach (var (id, name, pos) in Session.Avatars())
             {
-                var row = Row($"{name}", $"{Session.RegionName}  ·  {pos.X:0}, {pos.Y:0}, {pos.Z:0}");
+                var row = Row($"{name}", $"{Session.RegionName}  Â·  {pos.X:0}, {pos.Y:0}, {pos.Z:0}");
                 var go = id;
                 TextButton(row, "Follow", () => { Session.Follow(go); Close(); }, Accent, 28, 220f);
             }
@@ -463,7 +901,7 @@ namespace SplatViewer.UI
             if (_openThread != UUID.Zero) { BuildThread(_openThread); return; }
 
             var unread = Session.Threads.Count(t => t.Unread > 0);
-            Section(unread > 0 ? $"Conversations  �  {unread} unread" : "Conversations");
+            Section(unread > 0 ? $"Conversations  ·  {unread} unread" : "Conversations");
             var threads = Session.Threads
                 .Where(t => !Session.IsMuted(t.Id))
                 .OrderByDescending(t => t.Last).ToList();
@@ -472,7 +910,7 @@ namespace SplatViewer.UI
                 var id = t.Id;
                 var last = t.Messages.Count > 0 ? t.Messages[^1].text : "";
                 var row = Row(t.Unread > 0 ? $"{t.Title}  ({t.Unread})" : t.Title,
-                              t.Group ? "Group  �  " + last : last);
+                              t.Group ? "Group  ·  " + last : last);
                 TextButton(row, "Open", () => { _openThread = id; Session.MarkRead(id); Refresh(true); }, Accent, 26, 150f);
             }
             if (threads.Count == 0) Row("No conversations yet", "Your IMs and group chats land here.");
@@ -553,9 +991,9 @@ namespace SplatViewer.UI
             var le = bubble.AddComponent<LayoutElement>();
             le.preferredWidth = 720f;
 
-            var body = Label(bubble.transform, "body", text, 28, Ink, TextAnchor.UpperLeft);
+            var body = Label(bubble.transform, "body", text, Theme.Body, Ink, TextAnchor.UpperLeft);
             body.horizontalOverflow = HorizontalWrapMode.Wrap;
-            var time = Label(bubble.transform, "at", at.ToLocalTime().ToString("HH:mm"), 20, Dim, TextAnchor.UpperRight);
+            var time = Label(bubble.transform, "at", at.ToLocalTime().ToString("HH:mm"), Theme.Tiny, Theme.Tertiary, TextAnchor.UpperRight);
             time.gameObject.AddComponent<LayoutElement>().preferredHeight = 24f;
         }
 
@@ -629,7 +1067,7 @@ namespace SplatViewer.UI
             TextButton(_sheetBody, "Sign out", () => Session.Shutdown(), Dim, 28, 0f);
 
             Section("About");
-            Row("Splat Viewer", "A mobile client for Second Life.");
+            Row("Social Splat Mobile", "A mobile client for Second Life.");
             Row("Not provided or supported by Linden Lab", "");
         }
 
@@ -641,6 +1079,39 @@ namespace SplatViewer.UI
         {
             if (Open != Sheet.Conversations) _badge = Center != null ? Center.UnreadCount : _badge + 1;
             RefreshDock();
+        }
+
+        // Tapping a name in the world opens that person: message, follow, mute.
+        public void OpenPerson(UUID id)
+        {
+            _person = id;
+            Open = Sheet.People;
+            _sheet.gameObject.SetActive(true);
+            _dock.SetActive(false);
+            SetControlsVisible(false);
+            _stickFinger = -1;                       // a sheet opening cancels any stick drag
+            _title.text = Session.NameOf(id);
+            Refresh(true);
+        }
+
+        UUID _person = UUID.Zero;
+
+        void BuildPerson(UUID id)
+        {
+            TextButton(_sheetBody, "\u2190 Everyone", () => { _person = UUID.Zero; Refresh(true); }, Dim, Theme.Small, 0f);
+            var state = Session.AvatarState(id);
+            Section(state?.name ?? Session.NameOf(id));
+            if (state.HasValue) Row("Position", $"{Session.RegionName}  \u00b7  {state.Value.pos.X:0}, {state.Value.pos.Y:0}");
+            TextButton(_sheetBody, "Message", () =>
+            {
+                Session.GetThread(id, Session.NameOf(id));
+                _openThread = id;
+                Open = Sheet.Conversations;
+                _person = UUID.Zero;
+                Refresh(true);
+            }, Accent, Theme.Title, 0f);
+            TextButton(_sheetBody, "Follow", () => { Session.Follow(id); Close(); }, Dim, Theme.Title, 0f);
+            TextButton(_sheetBody, Session.IsMuted(id) ? "Unmute" : "Mute", () => { Session.SetMuted(id, !Session.IsMuted(id)); Refresh(true); }, Dim, Theme.Title, 0f);
         }
 
         // The dock labels are rebuilt when the unread count changes.
@@ -688,7 +1159,7 @@ namespace SplatViewer.UI
         {
             var go = new GameObject("button", typeof(RectTransform), typeof(Image), typeof(Button));
             go.transform.SetParent(parent, false);
-            go.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.06f);
+            go.GetComponent<Image>().color = Theme.Fill;
             var t = Label(go.transform, "label", text, size, color, TextAnchor.MiddleCenter);
             var tr = t.rectTransform;
             tr.anchorMin = Vector2.zero;
@@ -719,7 +1190,7 @@ namespace SplatViewer.UI
         {
             var go = new GameObject("row", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup));
             go.transform.SetParent(_sheetBody, false);
-            go.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.04f);
+            go.GetComponent<Image>().color = Theme.Fill;
             var h = go.GetComponent<HorizontalLayoutGroup>();
             h.padding = new RectOffset(20, 12, 12, 12);
             h.spacing = 12f;
@@ -737,16 +1208,16 @@ namespace SplatViewer.UI
             v.childForceExpandHeight = false;
             v.spacing = 2f;
 
-            var t1 = Label(col.transform, "title", title, 30, Ink, TextAnchor.MiddleLeft);
+            var t1 = Label(col.transform, "title", title, Theme.Body, Ink, TextAnchor.MiddleLeft);
             t1.gameObject.AddComponent<LayoutElement>().preferredHeight = 40f;
-            var t2 = Label(col.transform, "detail", detail, 24, Dim, TextAnchor.MiddleLeft);
+            var t2 = Label(col.transform, "detail", detail, Theme.Small, Dim, TextAnchor.MiddleLeft);
             t2.gameObject.AddComponent<LayoutElement>().preferredHeight = 32f;
             return go.GetComponent<RectTransform>();
         }
 
         void Section(string title)
         {
-            var t = Label(_sheetBody, "section", title.ToUpperInvariant(), 24, Dim, TextAnchor.MiddleLeft);
+            var t = Label(_sheetBody, "section", title.ToUpperInvariant(), Theme.Tiny, Theme.Tertiary, TextAnchor.MiddleLeft);
             t.gameObject.AddComponent<LayoutElement>().preferredHeight = 56f;
         }
 
@@ -755,16 +1226,16 @@ namespace SplatViewer.UI
             var go = new GameObject("input", typeof(RectTransform), typeof(Image), typeof(InputField));
             go.transform.SetParent(parent, false);
             go.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.08f);
-            go.AddComponent<LayoutElement>().preferredHeight = 92f;
+            go.AddComponent<LayoutElement>().preferredHeight = 108f;
 
-            var text = Label(go.transform, "text", value, 28, Ink, TextAnchor.MiddleLeft);
+            var text = Label(go.transform, "text", value, Theme.Body, Ink, TextAnchor.MiddleLeft);
             var tr = text.rectTransform;
             tr.anchorMin = Vector2.zero;
             tr.anchorMax = Vector2.one;
             tr.offsetMin = new Vector2(18f, 6f);
             tr.offsetMax = new Vector2(-18f, -6f);
 
-            var hint = Label(go.transform, "hint", placeholder, 28, new Color(1f, 1f, 1f, 0.32f), TextAnchor.MiddleLeft);
+            var hint = Label(go.transform, "hint", placeholder, Theme.Body, Theme.Tertiary, TextAnchor.MiddleLeft);
             var hr = hint.rectTransform;
             hr.anchorMin = Vector2.zero;
             hr.anchorMax = Vector2.one;
@@ -775,7 +1246,7 @@ namespace SplatViewer.UI
             field.textComponent = text;
             field.placeholder = hint;
             field.targetGraphic = go.GetComponent<Image>();
-            return field;
+            return PhoneInput.Prepare(field);
         }
 
         void Toggle(string label, bool on, Action<bool> changed)
