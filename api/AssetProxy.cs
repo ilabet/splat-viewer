@@ -216,10 +216,16 @@ public sealed class AssetProxy
         result.SourceContentType = contentType;
         result.EncodeMs = sw.Elapsed.TotalMilliseconds;
 
-        var payload = result.Payload;
-        await File.WriteAllBytesAsync(file, payload, ct);
-        _mem[key] = result;
-        TrimCache();
+        var isTemporaryAstcFallback = AstcAvailable
+            && (format == TextureFormat.Astc4x4 || format == TextureFormat.Astc6x6 || format == TextureFormat.Astc8x8)
+            && result.Format != format;
+        if (!isTemporaryAstcFallback)
+        {
+            var payload = result.Payload;
+            await File.WriteAllBytesAsync(file, payload, ct);
+            _mem[key] = result;
+            TrimCache();
+        }
         return result;
     }
 
