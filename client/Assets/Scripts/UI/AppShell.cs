@@ -362,7 +362,8 @@ namespace SplatViewer.UI
         void UpdateStick()
         {
             if (_stickBase == null || _rig == null) return;
-            if (Open != Sheet.None || _rig.Layout.Mode == SplatViewer.Input.ControlMode.ClickToMove)
+            if (Open != Sheet.None || !_homeDismissed || _home != null ||
+                _rig.Layout.Mode == SplatViewer.Input.ControlMode.ClickToMove)
             {
                 _stickFinger = -1;
                 SetStick(Vector2.zero);
