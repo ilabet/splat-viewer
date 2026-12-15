@@ -428,7 +428,7 @@ namespace SplatViewer.UI
             cr.sizeDelta = new Vector2(96f, 96f);
             cr.anchoredPosition = new Vector2(-8f, -8f);
 
-            var body = new GameObject("body", typeof(RectTransform), typeof(ScrollRect));
+            var body = new GameObject("body", typeof(RectTransform), typeof(ScrollRect), typeof(RectMask2D));
             body.transform.SetParent(_sheet, false);
             var bodyRt = body.GetComponent<RectTransform>();
             bodyRt.anchorMin = new Vector2(0f, 0f);
@@ -454,6 +454,7 @@ namespace SplatViewer.UI
             content.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
             var scroll = body.GetComponent<ScrollRect>();
+            scroll.viewport = bodyRt;
             scroll.content = c;
             scroll.horizontal = false;
             scroll.vertical = true;
