@@ -430,16 +430,17 @@ namespace SplatViewer.UI
 
             var body = new GameObject("body", typeof(RectTransform), typeof(ScrollRect));
             body.transform.SetParent(_sheet, false);
-            _sheetBody = body.GetComponent<RectTransform>();
-            _sheetBody.anchorMin = new Vector2(0f, 0f);
-            _sheetBody.anchorMax = new Vector2(1f, 1f);
-            _sheetBody.offsetMin = new Vector2(24f, 24f);
-            _sheetBody.offsetMax = new Vector2(-24f, -108f);
+            var bodyRt = body.GetComponent<RectTransform>();
+            bodyRt.anchorMin = new Vector2(0f, 0f);
+            bodyRt.anchorMax = new Vector2(1f, 1f);
+            bodyRt.offsetMin = new Vector2(24f, 24f);
+            bodyRt.offsetMax = new Vector2(-24f, -108f);
 
             var content = new GameObject("content", typeof(RectTransform), typeof(VerticalLayoutGroup),
                                          typeof(ContentSizeFitter));
             content.transform.SetParent(body.transform, false);
             var c = content.GetComponent<RectTransform>();
+            _sheetBody = c;
             c.anchorMin = new Vector2(0f, 1f);
             c.anchorMax = new Vector2(1f, 1f);
             c.pivot = new Vector2(0.5f, 1f);
