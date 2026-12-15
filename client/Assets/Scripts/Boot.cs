@@ -91,8 +91,6 @@ namespace SplatViewer
             var lod = Object.FindAnyObjectByType<SplatViewer.World.LodRings>();
             if (lod == null) lod = new GameObject("LOD").AddComponent<SplatViewer.World.LodRings>();
             lod.Viewer = cam;
-            var bodiesForLod = Object.FindAnyObjectByType<SplatViewer.Avatar.AvatarBodies>();
-            if (bodiesForLod != null) bodiesForLod.Rings = lod;
             if (worldView != null) worldView.Lod = lod;
 
             // Avatars with their real bakes and proportions.
@@ -101,6 +99,7 @@ namespace SplatViewer
             bodies.Session = session;
             bodies.Textures = proxy;
             bodies.Viewer = cam;
+            bodies.Rings = lod;
 
             // The shell: Aurora's shape on a phone - dock, top bar, sheets over the world.
             // The shell's Settings sheet changes the lighting level live.

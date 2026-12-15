@@ -103,12 +103,14 @@ namespace SplatViewer.Input
         // stick walks your avatar the way a viewer does, instead of leaving it standing.
         public Vector2 Stick { get; set; }
         public bool Suspended;                  // true while a text field has the keyboard
+        public static bool Typing;              // true while an in-world chat input field has focus
         public Func<float> Heading;             // the rig's own idea of which way is forward
         public Action<float, bool, bool> Move;  // heading, flying, running - sent to the grid
         public Action Jump;
         public bool Running { get; private set; }
+        public bool RunHeld { get; set; }       // toggled by the HUD Run button
         public bool Flying { get; set; }
-        public AgentUpdate.ControlFlags Active => AgentUpdate.FromStick(Stick, Running, Flying);
+        public AgentUpdate.ControlFlags Active => AgentUpdate.FromStick(Stick, Running || RunHeld, Flying);
 
         Camera _cam;
         Vector2 _orbit;
@@ -126,7 +128,7 @@ namespace SplatViewer.Input
 
         void Update()
         {
-            if (Suspended) { Stick = Vector2.zero; Running = false; return; }
+            if (Suspended || Typing) { Stick = Vector2.zero; Running = false; return; }
             // The shell's own stick wins when it has one; otherwise the screen is read here.
             if (Stick.sqrMagnitude < 0.0001f)
             {
@@ -148,7 +150,7 @@ namespace SplatViewer.Input
             {
                 // The stick's y is forward: turning the heading by the stick's x steers.
                 var turn = Mathf.Atan2(Stick.x, Stick.y);
-                Move(heading + turn, Flying, Running && !HasTarget);
+                Move(heading + turn, Flying, (Running || RunHeld) && !HasTarget);
             }
             else Move(heading, Flying, false);
         }

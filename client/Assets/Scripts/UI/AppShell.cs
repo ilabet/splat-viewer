@@ -56,6 +56,8 @@ namespace SplatViewer.UI
         float _stripOffset, _stripTarget;
 
         Canvas _canvas;
+        RectTransform _safeRoot;
+        Rect _lastSafeArea;
         public Canvas CanvasRoot => _canvas;
         RectTransform _sheet, _sheetBody;
         Text _title, _where, _status;
@@ -110,6 +112,25 @@ namespace SplatViewer.UI
                                         typeof(UnityEngine.EventSystems.StandaloneInputModule));
                 es.transform.SetParent(transform, false);
             }
+
+            var safe = new GameObject("SafeArea", typeof(RectTransform));
+            safe.transform.SetParent(_canvas.transform, false);
+            _safeRoot = safe.GetComponent<RectTransform>();
+            _safeRoot.offsetMin = Vector2.zero;
+            _safeRoot.offsetMax = Vector2.zero;
+            ApplySafeArea();
+        }
+
+        void ApplySafeArea()
+        {
+            if (_safeRoot == null || Screen.width <= 0 || Screen.height <= 0) return;
+            var sa = Screen.safeArea;
+            if (sa == _lastSafeArea) return;
+            _lastSafeArea = sa;
+            _safeRoot.anchorMin = new Vector2(sa.x / Screen.width, sa.y / Screen.height);
+            _safeRoot.anchorMax = new Vector2((sa.x + sa.width) / Screen.width, (sa.y + sa.height) / Screen.height);
+            _safeRoot.offsetMin = Vector2.zero;
+            _safeRoot.offsetMax = Vector2.zero;
         }
 
         // The wordmark: SOCIAL in blush, SPLAT ! in lilac, on the brand grey. It is the app's one
@@ -137,7 +158,7 @@ namespace SplatViewer.UI
 
         void BuildTopBar()
         {
-            var bar = Panel(_canvas.transform, "Top bar", BarTint);
+            var bar = Panel(_safeRoot, "Top bar", BarTint);
             var rt = bar.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0f, 1f);
             rt.anchorMax = new Vector2(1f, 1f);
@@ -191,7 +212,7 @@ namespace SplatViewer.UI
             _rig = rig;
             if (_rig != null) _rig.Layout = SplatViewer.Input.ControlLayout.Load();
             var baseGo = new GameObject("Stick", typeof(RectTransform), typeof(Image));
-            baseGo.transform.SetParent(_canvas.transform, false);
+            baseGo.transform.SetParent(_safeRoot, false);
             _stickBase = baseGo.GetComponent<RectTransform>();
             _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(0f, 0f);
             _stickBase.sizeDelta = new Vector2(320f, 320f);
@@ -257,7 +278,7 @@ namespace SplatViewer.UI
 
         void BuildChatBar()
         {
-            _chatBar = Panel(_canvas.transform, "say", new Color(0f, 0f, 0f, 0.42f));
+            _chatBar = Panel(_safeRoot, "say", new Color(0f, 0f, 0f, 0.42f));
             var rt = _chatBar.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0f, 0f);
             rt.anchorMax = new Vector2(1f, 0f);
@@ -315,7 +336,7 @@ namespace SplatViewer.UI
         void PadButton(string label, Vector2 at, Action click, float size)
         {
             var go = new GameObject("pad " + label, typeof(RectTransform), typeof(Image), typeof(Button));
-            go.transform.SetParent(_canvas.transform, false);
+            go.transform.SetParent(_safeRoot, false);
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = rt.anchorMax = new Vector2(1f, 0f);
             rt.sizeDelta = new Vector2(size, size);
@@ -334,17 +355,27 @@ namespace SplatViewer.UI
         void UpdateStick()
         {
             if (_stickBase == null || _rig == null) return;
-            if (Open != Sheet.None) { SetStick(Vector2.zero); return; }
+            if (Open != Sheet.None || _rig.Layout.Mode == SplatViewer.Input.ControlMode.ClickToMove)
+            {
+                _stickFinger = -1;
+                SetStick(Vector2.zero);
+                return;
+            }
 
+            var flip = _rig.Layout.FlipThumbstick;
             if (UnityEngine.Input.touchCount == 0) { _stickFinger = -1; SetStick(Vector2.zero); return; }
             for (int i = 0; i < UnityEngine.Input.touchCount; i++)
             {
                 var t = UnityEngine.Input.GetTouch(i);
-                var leftHalf = t.position.x < Screen.width * 0.45f && t.position.y < Screen.height * 0.55f;
-                if (t.phase == TouchPhase.Began && _stickFinger < 0 && leftHalf)
+                var inZone = (flip ? t.position.x > Screen.width * 0.55f : t.position.x < Screen.width * 0.45f)
+                             && t.position.y < Screen.height * 0.55f;
+                if (t.phase == TouchPhase.Began && _stickFinger < 0 && inZone)
                 {
                     _stickFinger = t.fingerId;
-                    var local = new Vector2(t.position.x / Screen.width, t.position.y / Screen.height);
+                    var sa = Screen.safeArea;
+                    var local = new Vector2(
+                        sa.width > 0f ? Mathf.Clamp01((t.position.x - sa.x) / sa.width) : t.position.x / Screen.width,
+                        sa.height > 0f ? Mathf.Clamp01((t.position.y - sa.y) / sa.height) : t.position.y / Screen.height);
                     _stickBase.anchorMin = _stickBase.anchorMax = local;
                     _stickBase.anchoredPosition = Vector2.zero;
                     _stickBase.sizeDelta = new Vector2(320f, 320f);
@@ -358,7 +389,7 @@ namespace SplatViewer.UI
                 {
                     _stickFinger = -1;
                     SetStick(Vector2.zero);
-                    _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(0f, 0f);
+                    _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(flip ? 1f : 0f, 0f);
                     _stickBase.anchoredPosition = _stickHome;
                 }
             }
@@ -369,7 +400,12 @@ namespace SplatViewer.UI
 
         void SetControlsVisible(bool on)
         {
-            foreach (var g in _controls) if (g) g.SetActive(on);
+            var hideStick = _rig != null && _rig.Layout.Mode == SplatViewer.Input.ControlMode.ClickToMove;
+            foreach (var g in _controls)
+            {
+                if (!g) continue;
+                g.SetActive(on && !(hideStick && _stickBase != null && g == _stickBase.gameObject));
+            }
             if (!on) SetStick(Vector2.zero);
         }
 
@@ -381,7 +417,7 @@ namespace SplatViewer.UI
 
         void BuildDock()
         {
-            _dock = Panel(_canvas.transform, "Dock", new Color(0f, 0f, 0f, 0.34f));
+            _dock = Panel(_safeRoot, "Dock", new Color(0f, 0f, 0f, 0.34f));
             var rt = _dock.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0f, 0f);
             rt.anchorMax = new Vector2(1f, 0f);
@@ -405,7 +441,7 @@ namespace SplatViewer.UI
 
         void BuildSheet()
         {
-            var go = Panel(_canvas.transform, "Sheet", SheetTint);
+            var go = Panel(_safeRoot, "Sheet", SheetTint);
             _sheet = go.GetComponent<RectTransform>();
             _sheet.anchorMin = new Vector2(0f, 0f);
             _sheet.anchorMax = new Vector2(1f, 1f);
@@ -498,6 +534,7 @@ namespace SplatViewer.UI
 
         void Update()
         {
+            ApplySafeArea();
             if (UnityEngine.Input.GetKeyDown(KeyCode.Escape))
             {
                 if (Open != Sheet.None) Close();
@@ -569,7 +606,7 @@ namespace SplatViewer.UI
         void BuildHome()
         {
             if (_homeDismissed) return;
-            _home = Panel(_canvas.transform, "Home", new Color(0f, 0f, 0f, 0f));
+            _home = Panel(_safeRoot, "Home", new Color(0f, 0f, 0f, 0f));
             var rt = _home.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0f, 0f);
             rt.anchorMax = new Vector2(1f, 1f);
@@ -890,9 +927,12 @@ namespace SplatViewer.UI
         void OpenSplatPage(string path)
         {
             var url = SplatScreen.DefaultSite + (path.StartsWith("/") ? path : "/" + path);
-            // Position native Android WebView below the sheet header & nav bar.
-            var top = Mathf.RoundToInt(Screen.height * 0.24f);
-            var rect = new Rect(0f, top, Screen.width, Mathf.Max(200f, Screen.height - top));
+            // Position native Android WebView inside the safe area below the sheet header & nav bar.
+            var sa = Screen.safeArea;
+            var safeTop = Screen.height - (sa.y + sa.height);
+            var top = Mathf.RoundToInt(safeTop + sa.height * 0.24f);
+            var h = Mathf.Max(200f, Screen.height - top - sa.y);
+            var rect = new Rect(sa.x, top, Mathf.Max(200f, sa.width), h);
             SplatScreen.ShowOverlay(url, rect);
         }
 
