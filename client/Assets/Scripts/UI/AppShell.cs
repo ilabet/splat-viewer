@@ -467,6 +467,7 @@ namespace SplatViewer.UI
         public void Toggle(Sheet sheet)
         {
             if (Open == sheet) { Close(); return; }
+            if (sheet != Sheet.Splat) SplatScreen.HideOverlay();
             Open = sheet;
             if (sheet == Sheet.Conversations) _badge = 0;
             if (sheet == Sheet.None) { Close(); return; }
@@ -1153,6 +1154,7 @@ namespace SplatViewer.UI
         // Tapping a name in the world opens that person: message, follow, mute.
         public void OpenPerson(UUID id)
         {
+            SplatScreen.HideOverlay();
             _person = id;
             Open = Sheet.People;
             _sheet.gameObject.SetActive(true);
