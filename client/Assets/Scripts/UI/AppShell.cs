@@ -250,6 +250,7 @@ namespace SplatViewer.UI
                 if (_rig != null) _rig.RunHeld = _run;      // the toggle holds, the stick does not have to be pegged
             }, 110f);
             PadButton("Sit", new Vector2(-230f, 260f), () => Session?.SitOrStand(), 110f);
+            PadButton("Touch", new Vector2(-390f, 430f), () => Session?.TouchNearest(), 110f);
             ApplyControlLayout();
             SetControlsVisible(true);
         }
@@ -267,6 +268,8 @@ namespace SplatViewer.UI
         {
             if (_rig == null || _stickBase == null) return;
             var flip = _rig.Layout.FlipThumbstick;
+            var size = Mathf.Clamp(_rig.Layout.StickSize, 120f, 280f);
+            _stickBase.sizeDelta = new Vector2(size, size);
             _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(flip ? 1f : 0f, 0f);
             _stickBase.anchoredPosition = new Vector2(flip ? -230f : 230f, 400f);
             _stickHome = _stickBase.anchoredPosition;
@@ -1176,6 +1179,12 @@ namespace SplatViewer.UI
                 Toggle("Left-handed stick", _rig.Layout.FlipThumbstick, on =>
                 {
                     _rig.Layout.FlipThumbstick = on;
+                    _rig.Layout.Save();
+                    ApplyControlLayout();
+                });
+                Slider(_sheetBody, "Stick size", Mathf.InverseLerp(120f, 280f, _rig.Layout.StickSize), v =>
+                {
+                    _rig.Layout.StickSize = Mathf.Lerp(120f, 280f, v);
                     _rig.Layout.Save();
                     ApplyControlLayout();
                 });

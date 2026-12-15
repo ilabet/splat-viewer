@@ -130,10 +130,16 @@ namespace SplatViewer.UI
 
             GatewayField = Field(form, new Vector2(0.5f, 1f), new Vector2(0, -1150), "https://your-gateway", InputField.ContentType.Standard, false);
             // An empty saved value means "log in directly", which is a real choice and must survive a
-            // restart. Only a device that has never been given a gateway takes the built-in one.
-            GatewayField.text = PlayerPrefs.GetString("splat.gateway", GatewayUrl) ?? GatewayUrl;
+            // restart. Migrate the retired viewer.socialsplat.online default to the live Railway gateway.
+            var savedGw = PlayerPrefs.GetString("splat.gateway", GatewayUrl) ?? GatewayUrl;
+            if (savedGw.IndexOf("viewer.socialsplat.online", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                savedGw = GatewayUrl;
+                PlayerPrefs.SetString("splat.gateway", savedGw);
+            }
+            GatewayField.text = savedGw;
             if (!PlayerPrefs.HasKey("splat.gateway")) PlayerPrefs.SetString("splat.gateway", GatewayUrl);
-            GatewayUrl = GatewayField.text;
+            GatewayUrl = GatewayField.text.Trim();
             GatewayField.onValueChanged.AddListener(v => { GatewayUrl = v.Trim(); PlayerPrefs.SetString("splat.gateway", GatewayUrl); });
 
             Status = Label(form, new Vector2(0.5f, 1f), new Vector2(0, -1280), Theme.Small, TextAnchor.MiddleCenter);
@@ -380,8 +386,9 @@ namespace SplatViewer.UI
             }
             catch (Exception e)
             {
-                SetStatus("Couldn't reach the login service: " + e.Message);
-                OnError?.Invoke(e.Message);
+                var detail = e.InnerException != null ? $"{e.Message} ({e.InnerException.Message})" : e.Message;
+                SetStatus("Couldn't reach the login service: " + detail);
+                OnError?.Invoke(detail);
             }
             finally
             {

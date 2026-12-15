@@ -233,10 +233,13 @@ namespace SplatViewer.Net
             p.AgreeToTos = true;
             // The token pair goes in the fields the login server actually reads. Options[] is only
             // for extras; putting the token there is why a login would be refused.
-            p.Token = ticket.Token;
             p.ReadCritical = true;
-            if (!string.IsNullOrEmpty(ticket.TokenType))
-                p.Options.Add($"token_type={ticket.TokenType}");
+            if (!string.IsNullOrEmpty(ticket.Token))
+            {
+                p.Token = ticket.Token;
+                if (!string.IsNullOrEmpty(ticket.TokenType))
+                    p.Options.Add($"token_type={ticket.TokenType}");
+            }
 
             var done = new TaskCompletionSource<bool>();
             void OnProgress(object _, LoginProgressEventArgs e)
@@ -697,6 +700,23 @@ namespace SplatViewer.Net
                     .OrderBy(kv => (kv.Value.Position - me).Length())
                     .FirstOrDefault();
                 if (best.HasValue && best.Value.Value != null) _client.Self.RequestSit(best.Value.Value.ID, Vector3.Zero);
+            }
+            catch { }
+        }
+
+        // Touch the nearest prim within reach (for doors, vendors, and in-world HUDs).
+        public void TouchNearest(float maxDistance = 12f)
+        {
+            try
+            {
+                var me = Position;
+                var sim = _client?.Network.CurrentSim;
+                if (sim == null) return;
+                var best = sim.ObjectsPrimitives
+                    .Where(kv => kv.Value != null && (kv.Value.Position - me).Length() <= maxDistance)
+                    .OrderBy(kv => (kv.Value.Position - me).Length())
+                    .FirstOrDefault();
+                if (best.Value != null) _client.Self.Touch(best.Value.LocalID);
             }
             catch { }
         }

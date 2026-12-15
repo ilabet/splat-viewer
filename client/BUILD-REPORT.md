@@ -211,12 +211,8 @@ After a successful sign-in `Boot` loads the `World` scene and hands it the live 
 - a chat log (local chat, alerts, teleport progress), a say box, a teleport box (`Region/x/y/z`);
 - your position streamed to the grid at 10 Hz, heading from the camera.
 
-## Not yet in this build
+## Remaining roadmap
 
-- Sculpted and mesh prims render as boxes; terrain height is flat.
-- Figures have four body parts (pelvis, torso, head, skull), so an animation turns the whole
-  torso or head rather than bending limbs; there is no hand, arm or leg joint yet.
-- Child prims of a linkset are placed from the root's position; sculpt and mesh prims still
-  draw as boxes.
-- Chat is local only; no IM, friends, inventory or map windows.
-- Textures are RGBA8 from the proxy: no ASTC, so VRAM drops with resolution only.
+- Spatial audio and Second Life WebRTC voice integration.
+- Per-device thermal throttling and auto-tuned GPU quality tiers.
+- Release keystore signing for Play Store distribution (current builds are V2 debug-signed for sideloading).

@@ -105,8 +105,12 @@ namespace SplatViewer.Input
         public bool Suspended;                  // true while a text field has the keyboard
         public static bool Typing;              // true while an in-world chat input field has focus
         public Func<float> Heading;             // the rig's own idea of which way is forward
+        public Func<Vector3> AvatarPosition;    // current avatar world position for tap-to-walk
         public Action<float, bool, bool> Move;  // heading, flying, running - sent to the grid
         public Action Jump;
+        public Action FlyToggle;
+        public Action Sit;
+        public Action Interact;
         public bool Running { get; private set; }
         public bool RunHeld { get; set; }       // toggled by the HUD Run button
         public bool Flying { get; set; }
@@ -114,7 +118,11 @@ namespace SplatViewer.Input
 
         Camera _cam;
         Vector2 _orbit;
+        Vector2 _touchStart;
         bool _dragging;
+        bool _fromAutoWalk;
+        Vector2 _autoStick;
+        GameObject _targetRing;
 
         // Click-to-move
         public bool HasTarget { get; private set; }
@@ -126,17 +134,43 @@ namespace SplatViewer.Input
             _cam = Camera.main;
         }
 
+        void OnDestroy()
+        {
+            if (_targetRing != null) Destroy(_targetRing);
+        }
+
         void Update()
         {
-            if (Suspended || Typing) { Stick = Vector2.zero; Running = false; return; }
+            if (Suspended || Typing) { Stick = Vector2.zero; Running = false; _fromAutoWalk = false; UpdateTargetRing(); return; }
+            if (_fromAutoWalk && (Stick - _autoStick).sqrMagnitude < 0.0001f)
+            {
+                Stick = Vector2.zero;
+                _fromAutoWalk = false;
+            }
+            ReadActions();
             // The shell's own stick wins when it has one; otherwise the screen is read here.
-            if (Stick.sqrMagnitude < 0.0001f)
+            if (Stick.sqrMagnitude > 0.01f) { HasTarget = false; _fromAutoWalk = false; }
+            else
             {
                 if (UnityEngine.Input.touchCount > 0) ReadTouch();
                 else ReadMouse();
+                if (Stick.sqrMagnitude > 0.01f) { HasTarget = false; _fromAutoWalk = false; }
             }
             if (HasTarget) WalkToTarget();
+            UpdateTargetRing();
             DriveAvatar();
+        }
+
+        void ReadActions()
+        {
+            if (UnityEngine.Input.GetKeyDown(KeyCode.Space) || UnityEngine.Input.GetKeyDown(KeyCode.JoystickButton0))
+                Jump?.Invoke();
+            if (UnityEngine.Input.GetKeyDown(KeyCode.F) || UnityEngine.Input.GetKeyDown(KeyCode.JoystickButton3))
+                FlyToggle?.Invoke();
+            if (UnityEngine.Input.GetKeyDown(KeyCode.C) || UnityEngine.Input.GetKeyDown(KeyCode.JoystickButton1))
+                Sit?.Invoke();
+            if (UnityEngine.Input.GetKeyDown(KeyCode.E) || UnityEngine.Input.GetKeyDown(KeyCode.JoystickButton2))
+                Interact?.Invoke();
         }
 
         // The stick (or a tap-to-walk target) becomes a movement update; a standstill is a stop, which
@@ -161,6 +195,7 @@ namespace SplatViewer.Input
             switch (t.phase)
             {
                 case TouchPhase.Began:
+                    _touchStart = t.position;
                     if (IsOverStick(t.position)) { _dragging = false; break; }
                     _dragging = true;
                     _orbit = t.position;
@@ -170,7 +205,12 @@ namespace SplatViewer.Input
                     else { Orbit((t.position - _orbit) * OrbitSensitivity); _orbit = t.position; }
                     break;
                 case TouchPhase.Ended:
-                    if (_dragging) Tap(t.position);
+                    if (_dragging && (t.position - _touchStart).sqrMagnitude < 18f * 18f)
+                        Tap(t.position, t.fingerId);
+                    _dragging = false;
+                    Stick = Vector2.zero;
+                    break;
+                case TouchPhase.Canceled:
                     _dragging = false;
                     Stick = Vector2.zero;
                     break;
@@ -181,9 +221,9 @@ namespace SplatViewer.Input
         void ReadMouse()
         {
             Stick = new Vector2(UnityEngine.Input.GetAxisRaw("Horizontal"), UnityEngine.Input.GetAxisRaw("Vertical"));
-            Running = UnityEngine.Input.GetKey(KeyCode.LeftShift);
+            Running = UnityEngine.Input.GetKey(KeyCode.LeftShift) || UnityEngine.Input.GetKey(KeyCode.JoystickButton4);
             if (UnityEngine.Input.GetMouseButton(1)) Orbit(new Vector2(UnityEngine.Input.GetAxis("Mouse X"), UnityEngine.Input.GetAxis("Mouse Y")) * 2f);
-            if (UnityEngine.Input.GetMouseButtonDown(0)) Tap(UnityEngine.Input.mousePosition);
+            if (UnityEngine.Input.GetMouseButtonDown(0)) Tap(UnityEngine.Input.mousePosition, -1);
         }
 
         void Orbit(Vector2 delta)
@@ -196,11 +236,12 @@ namespace SplatViewer.Input
 
         static float Normalize(float a) => a > 180f ? a - 360f : a;
 
-        void Tap(Vector2 screen)
+        void Tap(Vector2 screen, int fingerId)
         {
             if (!_cam) return;
-            if (UnityEngine.EventSystems.EventSystem.current != null &&
-                UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject()) return;  // the HUD got the tap
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            if (es != null && (es.IsPointerOverGameObject() || (fingerId >= 0 && es.IsPointerOverGameObject(fingerId))))
+                return; // the HUD got the tap
             var ray = _cam.ScreenPointToRay(screen);
             if (Physics.Raycast(ray, out var hit, 200f))
             {
@@ -211,11 +252,41 @@ namespace SplatViewer.Input
 
         void WalkToTarget()
         {
-            var at = _cam ? _cam.transform.position : Vector3.zero;
+            var at = AvatarPosition != null ? AvatarPosition() : (_cam ? _cam.transform.position : Vector3.zero);
             var flat = new Vector3(Target.x - at.x, 0f, Target.z - at.z);
             if (flat.magnitude < 0.8f) { HasTarget = false; Stick = Vector2.zero; return; }
-            Stick = (Vector2)Vector3.Normalize(flat);
+            var heading = Heading != null ? Heading() : (_cam ? _cam.transform.eulerAngles.y * Mathf.Deg2Rad : 0f);
+            var targetYaw = Mathf.Atan2(flat.x, flat.z);
+            var turn = targetYaw - heading;
+            _autoStick = new Vector2(Mathf.Sin(turn), Mathf.Cos(turn));
+            Stick = _autoStick;
+            _fromAutoWalk = true;
             Running = false;
+        }
+
+        void UpdateTargetRing()
+        {
+            if (!HasTarget)
+            {
+                if (_targetRing != null && _targetRing.activeSelf) _targetRing.SetActive(false);
+                return;
+            }
+            if (_targetRing == null)
+            {
+                _targetRing = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                _targetRing.name = "WalkTargetRing";
+                var col = _targetRing.GetComponent<Collider>();
+                if (col != null) Destroy(col);
+                _targetRing.transform.localScale = new Vector3(0.7f, 0.02f, 0.7f);
+                var r = _targetRing.GetComponent<Renderer>();
+                if (r != null)
+                {
+                    var sh = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+                    r.sharedMaterial = new Material(sh) { color = new Color(0.24f, 0.78f, 1f, 0.8f) };
+                }
+            }
+            if (!_targetRing.activeSelf) _targetRing.SetActive(true);
+            _targetRing.transform.position = Target + new Vector3(0f, 0.04f, 0f);
         }
 
         bool IsOverStick(Vector2 p) =>

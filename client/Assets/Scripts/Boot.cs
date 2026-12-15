@@ -146,8 +146,12 @@ namespace SplatViewer
             var rig = cam.GetComponent<ViewerInput>();
             if (rig == null) rig = cam.gameObject.AddComponent<ViewerInput>();
             rig.Heading = () => cam.transform.eulerAngles.y * Mathf.Deg2Rad;
+            rig.AvatarPosition = () => WorldView.ToUnity(session.Position);
             rig.Move = (heading, flying, running) => session.SendMovement(heading, flying, running);
             rig.Jump = () => session.Jump();
+            rig.FlyToggle = () => { rig.Flying = !rig.Flying; session.Fly(rig.Flying); };
+            rig.Sit = () => session.SitOrStand();
+            rig.Interact = () => session.TouchNearest();
 
             // The touch controls live in the shell so they share its canvas and its sheet state.
             shell.BuildControls(rig);
