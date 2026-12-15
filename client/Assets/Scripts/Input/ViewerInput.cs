@@ -256,7 +256,8 @@ namespace SplatViewer.Input
             var flat = new Vector3(Target.x - at.x, 0f, Target.z - at.z);
             if (flat.magnitude < 0.8f) { HasTarget = false; Stick = Vector2.zero; return; }
             var heading = Heading != null ? Heading() : (_cam ? _cam.transform.eulerAngles.y * Mathf.Deg2Rad : 0f);
-            var targetYaw = Mathf.Atan2(flat.x, flat.z);
+            // WorldView.ToUnity maps SL (X, Y) -> Unity (-X, -Z), so negate flat to get SL heading.
+            var targetYaw = Mathf.Atan2(-flat.x, -flat.z);
             var turn = targetYaw - heading;
             _autoStick = new Vector2(Mathf.Sin(turn), Mathf.Cos(turn));
             Stick = _autoStick;
