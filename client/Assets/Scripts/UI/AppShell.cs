@@ -251,6 +251,7 @@ namespace SplatViewer.UI
             }, 110f);
             PadButton("Sit", new Vector2(-230f, 260f), () => Session?.SitOrStand(), 110f);
             ApplyControlLayout();
+            SetControlsVisible(true);
         }
 
         void SetControlMode(SplatViewer.Input.ControlMode mode)
@@ -269,7 +270,9 @@ namespace SplatViewer.UI
             _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(flip ? 1f : 0f, 0f);
             _stickBase.anchoredPosition = new Vector2(flip ? -230f : 230f, 400f);
             _stickHome = _stickBase.anchoredPosition;
-            _stickBase.gameObject.SetActive(Open == Sheet.None && _rig.Layout.Mode != SplatViewer.Input.ControlMode.ClickToMove);
+            _stickBase.gameObject.SetActive(
+                _homeDismissed && _home == null && Open == Sheet.None &&
+                _rig.Layout.Mode != SplatViewer.Input.ControlMode.ClickToMove);
         }
 
         SplatViewer.Input.ViewerInput _rig;
@@ -404,13 +407,14 @@ namespace SplatViewer.UI
 
         void SetControlsVisible(bool on)
         {
+            var show = on && _homeDismissed && _home == null && Open == Sheet.None;
             var hideStick = _rig != null && _rig.Layout.Mode == SplatViewer.Input.ControlMode.ClickToMove;
             foreach (var g in _controls)
             {
                 if (!g) continue;
-                g.SetActive(on && !(hideStick && _stickBase != null && g == _stickBase.gameObject));
+                g.SetActive(show && !(hideStick && _stickBase != null && g == _stickBase.gameObject));
             }
-            if (!on) SetStick(Vector2.zero);
+            if (!show) SetStick(Vector2.zero);
         }
 
         void SetStick(Vector2 v)
@@ -610,6 +614,7 @@ namespace SplatViewer.UI
         void BuildHome()
         {
             if (_homeDismissed) return;
+            SetControlsVisible(false);
             _home = Panel(_safeRoot, "Home", new Color(0f, 0f, 0f, 0f));
             var rt = _home.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0f, 0f);
