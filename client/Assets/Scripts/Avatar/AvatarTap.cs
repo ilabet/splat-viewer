@@ -12,8 +12,21 @@ namespace SplatViewer.Avatar
 
         void OnMouseUpAsButton()
         {
-            if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
+            if (IsOverUi()) return;
             if (Id != UUID.Zero) Tapped?.Invoke(Id);
+        }
+
+        static bool IsOverUi()
+        {
+            var es = EventSystem.current;
+            if (es == null) return false;
+            if (es.IsPointerOverGameObject()) return true;
+            for (var i = 0; i < UnityEngine.Input.touchCount; i++)
+            {
+                if (es.IsPointerOverGameObject(UnityEngine.Input.GetTouch(i).fingerId))
+                    return true;
+            }
+            return false;
         }
     }
 }
