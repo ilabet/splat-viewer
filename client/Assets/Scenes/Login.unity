@@ -174,7 +174,7 @@ MonoBehaviour:
   About: {fileID: 0}
   PrivacyPolicy: {fileID: 0}
   AboutViewer: {fileID: 0}
-  GatewayUrl: https://viewer.socialsplat.online
+  GatewayUrl: https://social-splat-mobile.up.railway.app
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

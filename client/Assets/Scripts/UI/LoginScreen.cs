@@ -29,7 +29,8 @@ namespace SplatViewer.UI
         // The Social Splat gateway. When it answers, the app uses its login token and its texture
         // proxy; when it does not, it logs in against Linden Lab directly after one second. So a
         // dead or moved host can never stop someone getting into Second Life.
-        public string GatewayUrl = "https://social-splat-mobile.up.railway.app";
+        public const string DefaultGateway = "https://social-splat-mobile.up.railway.app";
+        public string GatewayUrl = DefaultGateway;
 
         // A hosted gateway is a moving target: this field is saved on the device so a new URL can be
         // typed in without a new build.
@@ -130,11 +131,14 @@ namespace SplatViewer.UI
 
             GatewayField = Field(form, new Vector2(0.5f, 1f), new Vector2(0, -1150), "https://your-gateway", InputField.ContentType.Standard, false);
             // An empty saved value means "log in directly", which is a real choice and must survive a
-            // restart. Migrate the retired viewer.socialsplat.online default to the live Railway gateway.
+            // restart. Migrate any retired viewer.socialsplat.online value (scene or PlayerPrefs) to the live Railway gateway.
+            if (string.IsNullOrWhiteSpace(GatewayUrl) ||
+                GatewayUrl.IndexOf("viewer.socialsplat.online", StringComparison.OrdinalIgnoreCase) >= 0)
+                GatewayUrl = DefaultGateway;
             var savedGw = PlayerPrefs.GetString("splat.gateway", GatewayUrl) ?? GatewayUrl;
             if (savedGw.IndexOf("viewer.socialsplat.online", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                savedGw = GatewayUrl;
+                savedGw = DefaultGateway;
                 PlayerPrefs.SetString("splat.gateway", savedGw);
             }
             GatewayField.text = savedGw;
