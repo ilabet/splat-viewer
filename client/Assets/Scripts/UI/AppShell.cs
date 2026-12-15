@@ -240,9 +240,13 @@ namespace SplatViewer.UI
             PadButton("Jump", new Vector2(-230f, 430f), () => { _rig?.Jump?.Invoke(); }, 150f);
             PadButton("Fly", new Vector2(-230f, 600f), () =>
             {
-                _fly = !_fly;
-                Session?.Fly(_fly);
-                if (_rig != null) _rig.Flying = _fly;
+                if (_rig?.FlyToggle != null) _rig.FlyToggle();
+                else
+                {
+                    _fly = !_fly;
+                    Session?.Fly(_fly);
+                    if (_rig != null) _rig.Flying = _fly;
+                }
             }, 120f);
             PadButton("Run", new Vector2(-390f, 300f), () =>
             {
@@ -389,7 +393,8 @@ namespace SplatViewer.UI
                         sa.height > 0f ? Mathf.Clamp01((t.position.y - sa.y) / sa.height) : t.position.y / Screen.height);
                     _stickBase.anchorMin = _stickBase.anchorMax = local;
                     _stickBase.anchoredPosition = Vector2.zero;
-                    _stickBase.sizeDelta = new Vector2(320f, 320f);
+                    var size = Mathf.Clamp(_rig.Layout.StickSize, 120f, 280f);
+                    _stickBase.sizeDelta = new Vector2(size, size);
                 }
                 if (t.fingerId != _stickFinger) continue;
                 var delta = t.position - new Vector2(_stickBase.position.x, _stickBase.position.y);
@@ -1189,7 +1194,12 @@ namespace SplatViewer.UI
                     ApplyControlLayout();
                 });
             }
-            Toggle("Fly", false, on => Session.Fly(on));
+            Toggle("Fly", _rig != null ? _rig.Flying : _fly, on =>
+            {
+                _fly = on;
+                if (_rig != null) _rig.Flying = on;
+                Session.Fly(on);
+            });
             TextButton(_sheetBody, "Stand up / stop animating", () => Session.StopAnimating(), Dim, 28, 0f);
 
             Section("Account");
@@ -1401,7 +1411,37 @@ namespace SplatViewer.UI
             var go = new GameObject("slider", typeof(RectTransform), typeof(Slider), typeof(LayoutElement));
             go.transform.SetParent(parent, false);
             go.GetComponent<LayoutElement>().preferredHeight = 76f;
+
+            var track = Panel(go.transform, "track", new Color(1f, 1f, 1f, 0.16f));
+            var tr = track.GetComponent<RectTransform>();
+            tr.anchorMin = new Vector2(0f, 0.25f);
+            tr.anchorMax = new Vector2(1f, 0.25f);
+            tr.sizeDelta = new Vector2(0f, 12f);
+            tr.anchoredPosition = Vector2.zero;
+
+            var fillArea = new GameObject("fillArea", typeof(RectTransform));
+            fillArea.transform.SetParent(track.transform, false);
+            var far = fillArea.GetComponent<RectTransform>();
+            far.anchorMin = Vector2.zero; far.anchorMax = Vector2.one;
+            far.offsetMin = Vector2.zero; far.offsetMax = Vector2.zero;
+            var fill = Panel(fillArea.transform, "fill", Accent);
+            var fr = fill.GetComponent<RectTransform>();
+            fr.anchorMin = Vector2.zero; fr.anchorMax = Vector2.one;
+            fr.offsetMin = Vector2.zero; fr.offsetMax = Vector2.zero;
+
+            var handleArea = new GameObject("handleArea", typeof(RectTransform));
+            handleArea.transform.SetParent(track.transform, false);
+            var har = handleArea.GetComponent<RectTransform>();
+            har.anchorMin = Vector2.zero; har.anchorMax = Vector2.one;
+            har.offsetMin = new Vector2(18f, 0f); har.offsetMax = new Vector2(-18f, 0f);
+            var handle = Panel(handleArea.transform, "handle", Ink);
+            var hr = handle.GetComponent<RectTransform>();
+            hr.sizeDelta = new Vector2(36f, 36f);
+
             var s = go.GetComponent<Slider>();
+            s.fillRect = fr;
+            s.handleRect = hr;
+            s.targetGraphic = handle.GetComponent<Image>();
             s.minValue = 0f; s.maxValue = 1f; s.value = value;
             s.onValueChanged.AddListener(v => changed(v));
             var caption = Label(go.transform, "caption", label, 24, Dim, TextAnchor.MiddleLeft);
