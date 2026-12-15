@@ -18,6 +18,16 @@ streaming, Roblox-style controls, IMVU-mobile-level polish.
 | `PLAN.md` | How each part of the plan maps to its file, and what is still left. |
 | `POLICY.md` | The Linden Lab third-party viewer checklist this build follows, item by item, with file references. |
 
+## Deploy the gateway
+
+The mobile viewer logs in to Second Life from the phone; the gateway only adds a login
+token, a texture proxy and the online bookkeeping the web HUD reads. It deploys as a
+container: see [DEPLOY-RAILWAY.md](DEPLOY-RAILWAY.md).
+
+```
+railway.json + Dockerfile  ->  build api/Server.csproj on .NET 8, health check /health
+```
+
 ## Quick start (server)
 
 ```bash
