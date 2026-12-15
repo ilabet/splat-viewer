@@ -97,7 +97,8 @@ namespace SplatViewer.World
 
             _uploads.Enqueue(() =>
             {
-                var tex = Parse(raw);
+                Texture2D tex = null;
+                try { tex = Parse(raw); } catch { tex = null; }
                 if (_waiting.TryGetValue(key, out var list))
                 {
                     foreach (var cb in list) cb?.Invoke(tex);
@@ -120,26 +121,27 @@ namespace SplatViewer.World
             var len = BitConverter.ToUInt32(data, 13);
             if (len != data.Length - 17 || w == 0 || h == 0) return null;
 
-            var (unityFmt, mips) = format switch
+            var unityFmt = format switch
             {
-                1 => (TextureFormat.ASTC_4x4, false),
-                2 => (TextureFormat.ASTC_6x6, false),
-                3 => (TextureFormat.ASTC_8x8, false),
-                4 => (TextureFormat.ETC2_RGBA8, false),
-                _ => (TextureFormat.RGBA32, true),
+                1 => TextureFormat.ASTC_4x4,
+                2 => TextureFormat.ASTC_6x6,
+                3 => TextureFormat.ASTC_8x8,
+                4 => TextureFormat.ETC2_RGBA8,
+                _ => TextureFormat.RGBA32,
             };
             if (!SystemInfo.SupportsTextureFormat(unityFmt)) return null;
 
-            var tex = new Texture2D(w, h, unityFmt, mips, false)
+            // SPTX v1 always ships a single base mip level (mips=1), so allocate without a mip chain.
+            var tex = new Texture2D(w, h, unityFmt, false, false)
             {
-                filterMode = FilterMode.Trilinear,
+                filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp,
                 anisoLevel = 2,
             };
             var pixels = new byte[len];
             Buffer.BlockCopy(data, 17, pixels, 0, (int)len);
             tex.LoadRawTextureData(pixels);
-            tex.Apply(mips, true);
+            tex.Apply(false, true);
             return tex;
         }
 
