@@ -46,6 +46,7 @@ make that file compile and link in a Unity player.
 | Date | Result | APK | Notes |
 | --- | --- | --- | --- |
 | 2026-12-10 00:33 | `Build Finished, Result: Success.` | `SplatViewer-1.0-20261210.apk`, 43.5 MB | First build carrying the real protocol stack. `online.socialsplat.viewer`, versionCode 20, minSdk 26, targetSdk 34, debug-signed (V2). Checked with `aapt2 dump badging` and `apksigner verify`. Copy at the repo root: `SplatViewer-1.0-protocol.apk`. |
+| 2026-12-15 21:48 | `Build Finished, Result: Success.` | `SplatViewer-1.0-20261215.apk`, 42 MB | Built on Unity 6000.5.1f1 (IL2CPP ARM64) with terrain heightmap, articulated avatar limbs, mobile control modes, `SplatWebView` native Android HUD (`classes.dex` verified), and `libil2cpp.so`. `online.socialsplat.viewer`, minSdk 26, targetSdk 34, debug-signed (V2). Checked with `aapt2 dump badging`, `dexdump`, and `apksigner verify`. |
 
 The earlier 29.7 MB APK compiled and installed but could not log in: the LibreMetaverse assemblies
 had been dropped in as placeholders.

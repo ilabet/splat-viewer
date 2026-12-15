@@ -212,7 +212,7 @@ namespace SplatViewer.Net
         public void Configure(string channel, string version, string versionId)
         {
             _client ??= new GridClient();
-            _client.Settings.STORE_LAND_PATCHES = true;
+            _client.Settings.World.StoreLandPatches = true;
         }
 
         // Login: the ticket comes from the gateway (token_type/token); everything else is Linden Lab's.
@@ -221,7 +221,7 @@ namespace SplatViewer.Net
         {
             var r = new LoginResult { LoginServer = ticket.LoginUri };
             _client ??= new GridClient();
-            _client.Settings.STORE_LAND_PATCHES = true;
+            _client.Settings.World.StoreLandPatches = true;
 
             var p = _client.Network.DefaultLoginParams(first, last, password, Release.Channel, Release.Version);
             p.URI = ticket.LoginUri;
