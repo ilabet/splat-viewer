@@ -230,8 +230,8 @@ namespace SplatViewer.World
                     int b = a + 1;
                     int c = a + (TerrainGrid + 1);
                     int d = c + 1;
-                    tris[t++] = a; tris[t++] = b; tris[t++] = d;
-                    tris[t++] = a; tris[t++] = d; tris[t++] = c;
+                    tris[t++] = a; tris[t++] = d; tris[t++] = b;
+                    tris[t++] = a; tris[t++] = c; tris[t++] = d;
                 }
             }
             _terrainMesh.vertices = verts;
