@@ -154,10 +154,17 @@ namespace SplatViewer.UI
 
             _status = Label(bar.transform, "status", "", Theme.Tiny, Dim, TextAnchor.MiddleRight);
             var sr = _status.rectTransform;
-            sr.anchorMin = new Vector2(0.62f, 0f);
+            sr.anchorMin = new Vector2(0.55f, 0f);
             sr.anchorMax = new Vector2(1f, 1f);
             sr.offsetMin = Vector2.zero;
-            sr.offsetMax = new Vector2(-28f, 0f);
+            sr.offsetMax = new Vector2(-124f, 0f);
+
+            var gear = TextButton(bar.transform, "\u2699", () => Toggle(Sheet.Settings), Ink, 36, 96f);
+            var gr = gear.GetComponent<RectTransform>();
+            gr.anchorMin = gr.anchorMax = new Vector2(1f, 0.5f);
+            gr.pivot = new Vector2(1f, 0.5f);
+            gr.sizeDelta = new Vector2(96f, 96f);
+            gr.anchoredPosition = new Vector2(-20f, 0f);
 
             // The bell: one place for everything the grid says.
             var bell = TextButton(bar.transform, "\u25CF Notices", () => Toggle(Sheet.Conversations), Accent);
