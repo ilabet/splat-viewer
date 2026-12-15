@@ -295,8 +295,13 @@ public sealed class AssetProxy
         return r;
     }
 
+    static readonly SemaphoreSlim _astcGate = new(
+        Math.Max(1, Math.Min(2, Environment.ProcessorCount)),
+        Math.Max(1, Math.Min(2, Environment.ProcessorCount)));
+
     static byte[] TryEncodeAstc(Image<Rgba32> image, string block)
     {
+        if (!_astcGate.Wait(2000)) return null;
         var id = Guid.NewGuid().ToString("n");
         var inPath = Path.Combine(Path.GetTempPath(), $"sptx-{id}.png");
         var outPath = Path.Combine(Path.GetTempPath(), $"sptx-{id}.astc");
@@ -310,7 +315,13 @@ public sealed class AssetProxy
                 UseShellExecute = false,
                 CreateNoWindow = true,
             });
-            if (p == null || !p.WaitForExit(15000) || p.ExitCode != 0 || !File.Exists(outPath)) return null;
+            if (p == null) return null;
+            if (!p.WaitForExit(15000))
+            {
+                try { p.Kill(entireProcessTree: true); } catch { }
+                return null;
+            }
+            if (p.ExitCode != 0 || !File.Exists(outPath)) return null;
             var raw = File.ReadAllBytes(outPath);
             // .astc file starts with a 16-byte header (magic 13 AB A1 5C); strip it to ship raw GPU blocks.
             if (raw.Length <= 16 || raw[0] != 0x13 || raw[1] != 0xAB || raw[2] != 0xA1 || raw[3] != 0x5C) return null;
@@ -323,6 +334,7 @@ public sealed class AssetProxy
         {
             try { if (File.Exists(inPath)) File.Delete(inPath); } catch { }
             try { if (File.Exists(outPath)) File.Delete(outPath); } catch { }
+            _astcGate.Release();
         }
     }
 
