@@ -212,6 +212,9 @@ namespace SplatViewer.Avatar
             {
                 l.Root = _pool.Count > 0 ? _pool.Pop() : MakeRig(l);
                 l.Root.SetActive(true);
+                l.Tag = l.Root.GetComponentInChildren<TextMesh>(true);
+                var tap = l.Root.GetComponentInChildren<AvatarTap>(true);
+                if (tap) tap.Id = l.Data.Id;
             }
             var t = l.Root.transform;
             var height = l.Data.Height;
