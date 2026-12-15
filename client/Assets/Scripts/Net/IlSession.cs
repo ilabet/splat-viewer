@@ -712,13 +712,25 @@ namespace SplatViewer.Net
                 var me = Position;
                 var sim = _client?.Network.CurrentSim;
                 if (sim == null) return;
-                var best = sim.ObjectsPrimitives
-                    .Where(kv => kv.Value != null && (kv.Value.Position - me).Length() <= maxDistance)
-                    .OrderBy(kv => (kv.Value.Position - me).Length())
-                    .FirstOrDefault();
-                if (best.Value != null) _client.Self.Touch(best.Value.LocalID);
+                Primitive best = null;
+                var bestDist = maxDistance;
+                foreach (var kv in sim.ObjectsPrimitives)
+                {
+                    var prim = kv.Value;
+                    if (prim == null) continue;
+                    var dist = (RegionPos(sim, prim) - me).Length();
+                    if (dist <= bestDist) { bestDist = dist; best = prim; }
+                }
+                if (best != null) _client.Self.Touch(best.LocalID);
             }
             catch { }
+        }
+
+        static Vector3 RegionPos(Simulator sim, Primitive p)
+        {
+            if (p.ParentID != 0 && sim.ObjectsPrimitives.TryGetValue(p.ParentID, out var parent) && parent != null)
+                return parent.Position + p.Position * parent.Rotation;
+            return p.Position;
         }
 
         public void Say(string text) => _client?.Self.Chat(text, 0, ChatType.Normal, false);
