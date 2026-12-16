@@ -1413,6 +1413,7 @@ namespace SplatViewer.UI
             go.GetComponent<LayoutElement>().preferredHeight = 76f;
 
             var track = Panel(go.transform, "track", new Color(1f, 1f, 1f, 0.16f));
+            track.GetComponent<Image>().raycastTarget = false;
             var tr = track.GetComponent<RectTransform>();
             tr.anchorMin = new Vector2(0f, 0.25f);
             tr.anchorMax = new Vector2(1f, 0.25f);
@@ -1425,6 +1426,7 @@ namespace SplatViewer.UI
             far.anchorMin = Vector2.zero; far.anchorMax = Vector2.one;
             far.offsetMin = Vector2.zero; far.offsetMax = Vector2.zero;
             var fill = Panel(fillArea.transform, "fill", Accent);
+            fill.GetComponent<Image>().raycastTarget = false;
             var fr = fill.GetComponent<RectTransform>();
             fr.anchorMin = Vector2.zero; fr.anchorMax = Vector2.one;
             fr.offsetMin = Vector2.zero; fr.offsetMax = Vector2.zero;
@@ -1433,10 +1435,10 @@ namespace SplatViewer.UI
             handleArea.transform.SetParent(track.transform, false);
             var har = handleArea.GetComponent<RectTransform>();
             har.anchorMin = Vector2.zero; har.anchorMax = Vector2.one;
-            har.offsetMin = new Vector2(18f, 0f); har.offsetMax = new Vector2(-18f, 0f);
+            har.offsetMin = new Vector2(24f, 0f); har.offsetMax = new Vector2(-24f, 0f);
             var handle = Panel(handleArea.transform, "handle", Ink);
             var hr = handle.GetComponent<RectTransform>();
-            hr.sizeDelta = new Vector2(36f, 36f);
+            hr.sizeDelta = new Vector2(48f, 48f);
 
             var s = go.GetComponent<Slider>();
             s.fillRect = fr;
