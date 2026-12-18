@@ -579,28 +579,62 @@ namespace SplatViewer.UI
         public float OrbitDistance = 3.4f;
         Vector2 _lastTouch;
         bool _looking;
+        int _lookFinger = -1;
 
         void LookDrag()
         {
-            if (Open != Sheet.None || _home != null) return;
-            if (SplatViewer.Input.ViewerInput.Typing) { _looking = false; return; }
-            var down = UnityEngine.Input.touchCount > 0
-                ? new Vector2(UnityEngine.Input.GetTouch(0).position.x, UnityEngine.Input.GetTouch(0).position.y)
-                : (Vector2)(UnityEngine.Input.mousePosition);
-            var held = UnityEngine.Input.touchCount > 0
-                ? UnityEngine.Input.GetTouch(0).phase != TouchPhase.Ended
-                : UnityEngine.Input.GetMouseButton(0);
-            if (!held) { _looking = false; return; }
-            if (UnityEngine.EventSystems.EventSystem.current != null &&
-                UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject()) return;
-            if (!_looking) { _looking = true; _lastTouch = down; return; }
-            var d = down - _lastTouch;
-            _lastTouch = down;
-            OrbitYaw += d.x * 0.28f;
-            OrbitPitch = Mathf.Clamp(OrbitPitch - d.y * 0.22f, -12f, 62f);
+            if (Open != Sheet.None || _home != null) { _looking = false; _lookFinger = -1; return; }
+            if (SplatViewer.Input.ViewerInput.Typing) { _looking = false; _lookFinger = -1; return; }
+
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            if (UnityEngine.Input.touchCount > 0)
+            {
+                // Track an independent look finger so left-thumb movement and right-thumb orbit work together.
+                Touch active = default;
+                bool found = false;
+                for (int i = 0; i < UnityEngine.Input.touchCount; i++)
+                {
+                    var t = UnityEngine.Input.GetTouch(i);
+                    if (t.fingerId == _stickFinger) continue;
+                    if (_lookFinger >= 0 && t.fingerId == _lookFinger)
+                    {
+                        active = t;
+                        found = true;
+                        break;
+                    }
+                    if (_lookFinger < 0 && t.phase == TouchPhase.Began && (es == null || !es.IsPointerOverGameObject(t.fingerId)))
+                    {
+                        _lookFinger = t.fingerId;
+                        _lastTouch = t.position;
+                        _looking = true;
+                        return;
+                    }
+                }
+                if (!found || active.phase == TouchPhase.Ended || active.phase == TouchPhase.Canceled)
+                {
+                    _looking = false;
+                    _lookFinger = -1;
+                    return;
+                }
+                var d = active.position - _lastTouch;
+                _lastTouch = active.position;
+                OrbitYaw += d.x * 0.28f;
+                OrbitPitch = Mathf.Clamp(OrbitPitch - d.y * 0.22f, -12f, 62f);
+                return;
+            }
+
+            _lookFinger = -1;
+            if (!UnityEngine.Input.GetMouseButton(0)) { _looking = false; return; }
+            if (es != null && es.IsPointerOverGameObject()) return;
+            var pos = (Vector2)UnityEngine.Input.mousePosition;
+            if (!_looking) { _looking = true; _lastTouch = pos; return; }
+            var md = pos - _lastTouch;
+            _lastTouch = pos;
+            OrbitYaw += md.x * 0.28f;
+            OrbitPitch = Mathf.Clamp(OrbitPitch - md.y * 0.22f, -12f, 62f);
         }
 
-        // Third person: the camera keeps its distance and angle, the avatar moves underneath it.
+        // Third person: the camera keeps its distance and angle, pulling in when a wall or terrain is in the way.
         void FollowCamera()
         {
             if (FollowTarget == null) return;
@@ -609,7 +643,11 @@ namespace SplatViewer.UI
             var yaw = OrbitYaw * Mathf.Deg2Rad;
             var pitch = OrbitPitch * Mathf.Deg2Rad;
             var back = new Vector3(Mathf.Sin(yaw) * Mathf.Cos(pitch), Mathf.Sin(pitch), Mathf.Cos(yaw) * Mathf.Cos(pitch));
-            var want = feet + Vector3.up * 1.35f + back * OrbitDistance;
+            var focus = feet + Vector3.up * 1.35f;
+            var dist = OrbitDistance;
+            if (Physics.SphereCast(focus, 0.25f, back.normalized, out var hit, OrbitDistance, ~0, QueryTriggerInteraction.Ignore))
+                dist = Mathf.Clamp(hit.distance - 0.15f, 0.6f, OrbitDistance);
+            var want = focus + back * dist;
             FollowTarget.position = Vector3.Lerp(FollowTarget.position, want, 8f * Time.deltaTime);
             FollowTarget.rotation = Quaternion.LookRotation((feet + Vector3.up * 1.25f) - FollowTarget.position, Vector3.up);
         }
@@ -1201,6 +1239,18 @@ namespace SplatViewer.UI
                 Session.Fly(on);
             });
             TextButton(_sheetBody, "Stand up / stop animating", () => Session.StopAnimating(), Dim, 28, 0f);
+
+            Section("Performance & Audio");
+            Toggle("Data saver (256 px textures)", SplatViewer.World.TextureProxy.DataSaver, on =>
+            {
+                SplatViewer.World.TextureProxy.DataSaver = on;
+            });
+            if (!string.IsNullOrEmpty(MusicPlayer.Link))
+            {
+                var musicRow = Row("Music player", "");
+                TextButton(musicRow, "Play", () => MusicPlayer.Play(), Accent, 24, 120f);
+                TextButton(musicRow, "Stop", () => MusicPlayer.Stop(), Dim, 24, 120f);
+            }
 
             Section("Account");
             Row(Session.AgentName ?? "Not signed in", Session.Gateway);

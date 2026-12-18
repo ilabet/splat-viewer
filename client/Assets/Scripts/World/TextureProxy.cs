@@ -6,6 +6,9 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using SplatViewer.Net;
 using UnityEngine;
@@ -20,6 +23,32 @@ namespace SplatViewer.World
         public bool UseAstc = true;                 // phones with ASTC; RGBA8 fallback otherwise
         public int BudgetPerFrame = 4;              // uploads per frame, to keep the frame time steady
         public int CacheEntries = 400;
+        public int DiskCacheMaxFiles = 400;
+
+        public static bool DataSaver
+        {
+            get => PlayerPrefs.GetInt("splat.datasaver", 0) != 0;
+            set { PlayerPrefs.SetInt("splat.datasaver", value ? 1 : 0); PlayerPrefs.Save(); }
+        }
+
+        string _diskDir;
+        void Awake()
+        {
+            try
+            {
+                _diskDir = Path.Combine(Application.persistentDataPath, "texcache");
+                Directory.CreateDirectory(_diskDir);
+            }
+            catch { _diskDir = null; }
+        }
+
+        string DiskPath(string key)
+        {
+            if (string.IsNullOrEmpty(_diskDir)) return null;
+            using var sha = SHA256.Create();
+            var hash = sha.ComputeHash(Encoding.UTF8.GetBytes(key));
+            return Path.Combine(_diskDir, BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant() + ".sptx");
+        }
 
         readonly ConcurrentDictionary<string, Texture2D> _done = new();
         readonly Queue<Action> _uploads = new();
@@ -35,9 +64,10 @@ namespace SplatViewer.World
         }
 
         // Size by LOD ring: full detail near, 256 px in the middle, 128 px far away.
+        // Data saver caps Near textures to 256 px to cut cellular bandwidth and VRAM use.
         public static int SizeFor(LodRing ring) => ring switch
         {
-            LodRing.Near => 512,
+            LodRing.Near => DataSaver ? 256 : 512,
             LodRing.Mid => 256,
             LodRing.Far => 128,
             _ => 0,
@@ -82,18 +112,52 @@ namespace SplatViewer.World
 
         async Task Fetch(string key, string assetUrl, int size, string fmt)
         {
-            var url = $"{Gateway.TrimEnd('/')}/tex?url={Uri.EscapeDataString(assetUrl)}&w={size}&fmt={fmt}";
             byte[] raw = null;
-            try
+            var diskPath = DiskPath(key);
+            if (!string.IsNullOrEmpty(diskPath))
             {
-                using var req = new UnityEngine.Networking.UnityWebRequest(url);
-                req.downloadHandler = new UnityEngine.Networking.DownloadHandlerBuffer();
-                var op = req.SendWebRequest();
-                while (!op.isDone) await Task.Yield();
-                if (req.result == UnityEngine.Networking.UnityWebRequest.Result.Success)
-                    raw = req.downloadHandler.data;
+                try
+                {
+                    if (File.Exists(diskPath))
+                        raw = await Task.Run(() => File.ReadAllBytes(diskPath));
+                }
+                catch { raw = null; }
             }
-            catch { /* a missing texture is not fatal: the material keeps its placeholder */ }
+
+            if (raw == null)
+            {
+                var url = $"{Gateway.TrimEnd('/')}/tex?url={Uri.EscapeDataString(assetUrl)}&w={size}&fmt={fmt}";
+                try
+                {
+                    using var req = new UnityEngine.Networking.UnityWebRequest(url);
+                    req.downloadHandler = new UnityEngine.Networking.DownloadHandlerBuffer();
+                    var op = req.SendWebRequest();
+                    while (!op.isDone) await Task.Yield();
+                    if (req.result == UnityEngine.Networking.UnityWebRequest.Result.Success)
+                        raw = req.downloadHandler.data;
+                }
+                catch { /* a missing texture is not fatal: the material keeps its placeholder */ }
+
+                if (raw != null && raw.Length >= 17 && !string.IsNullOrEmpty(diskPath))
+                {
+                    var bytesToSave = raw;
+                    _ = Task.Run(() =>
+                    {
+                        try
+                        {
+                            File.WriteAllBytes(diskPath, bytesToSave);
+                            var files = Directory.GetFiles(_diskDir, "*.sptx");
+                            if (files.Length > DiskCacheMaxFiles)
+                            {
+                                Array.Sort(files, (a, b) => File.GetLastWriteTimeUtc(a).CompareTo(File.GetLastWriteTimeUtc(b)));
+                                for (int i = 0; i < files.Length - DiskCacheMaxFiles; i++)
+                                    try { File.Delete(files[i]); } catch { }
+                            }
+                        }
+                        catch { }
+                    });
+                }
+            }
 
             _uploads.Enqueue(() =>
             {

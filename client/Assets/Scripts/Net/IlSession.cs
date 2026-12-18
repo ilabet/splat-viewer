@@ -279,6 +279,16 @@ namespace SplatViewer.Net
             };
             _client.Self.AlertMessage += (_, e) => Alert?.Invoke(e.Message);
             _client.Self.TeleportProgress += (_, e) => TeleportProgress?.Invoke(e.Message);
+            _client.Network.SimChanged += (_, __) =>
+            {
+                var name = _client.Network.CurrentSim?.Name;
+                if (!string.IsNullOrEmpty(name)) Notice?.Invoke("Entered " + name);
+            };
+            _client.Network.Disconnected += (_, e) =>
+            {
+                var msg = string.IsNullOrEmpty(e.Message) ? "Connection lost — sign in again to reconnect." : "Disconnected: " + e.Message;
+                Alert?.Invoke(msg);
+            };
             _client.Objects.AvatarUpdate += (_, e) => AvatarAppeared?.Invoke(e.Avatar.ID);
             _client.Objects.KillObject += (_, e) => Removed(e.ObjectLocalID);
             _client.Avatars.AvatarAppearance += OnAppearance;
@@ -544,6 +554,7 @@ namespace SplatViewer.Net
         // ---- world ---------------------------------------------------------------------------
         public string RegionName => _client?.Network.CurrentSim?.Name ?? "";
         public ulong RegionHandle => _client?.Network.CurrentSim?.Handle ?? 0;
+        public float WaterHeight => _client?.Network.CurrentSim?.WaterHeight ?? 20f;
         public Vector3 Position => _client?.Self.SimPosition ?? Vector3.Zero;
         public UUID AgentId => _client?.Self.AgentID ?? UUID.Zero;
 

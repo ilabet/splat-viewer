@@ -48,10 +48,11 @@ namespace SplatViewer.World
         readonly Dictionary<UUID, Texture2D> _texCache = new();
 
         float _nextScan, _nextTerrain;
-        Material _primMat, _avatarMat, _groundMat;
-        Transform _root;
+        Material _primMat, _avatarMat, _groundMat, _waterMat;
+        Transform _root, _waterPlane;
         Mesh _terrainMesh;
         MeshCollider _terrainCol;
+        Texture2D _terrainTex;
         const int TerrainGrid = 32; // 32x32 quads (8 m step) across the 256 m region
 
         // ---- screen furniture ----------------------------------------------------------------
@@ -72,7 +73,21 @@ namespace SplatViewer.World
             _avatarMat = new Material(urp) { name = "SL Avatar" };
             _avatarMat.color = new Color(0.55f, 0.6f, 0.72f);
             _groundMat = new Material(urp) { name = "SL Ground" };
-            _groundMat.color = new Color(0.32f, 0.4f, 0.28f);
+            _groundMat.color = Color.white;
+            _terrainTex = new Texture2D(TerrainGrid + 1, TerrainGrid + 1, TextureFormat.RGBA32, false)
+            {
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            _groundMat.mainTexture = _terrainTex;
+            _waterMat = new Material(urp) { name = "SL Water" };
+            _waterMat.color = new Color(0.08f, 0.36f, 0.56f, 0.72f);
+            if (_waterMat.HasProperty("_Surface")) _waterMat.SetFloat("_Surface", 1f);
+            if (_waterMat.HasProperty("_Blend")) _waterMat.SetFloat("_Blend", 0f);
+            if (_waterMat.HasProperty("_SrcBlend")) _waterMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (_waterMat.HasProperty("_DstBlend")) _waterMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if (_waterMat.HasProperty("_ZWrite")) _waterMat.SetInt("_ZWrite", 0);
+            _waterMat.renderQueue = 3000;
 
             BuildGround();
             BuildUi();
@@ -243,6 +258,45 @@ namespace SplatViewer.World
             go.GetComponent<MeshRenderer>().sharedMaterial = _groundMat;
             _terrainCol = go.GetComponent<MeshCollider>();
             _terrainCol.sharedMesh = _terrainMesh;
+            PaintTerrain(verts, Session?.WaterHeight ?? 20f);
+
+            var water = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            water.name = "Region water";
+            water.transform.SetParent(_root, false);
+            var col = water.GetComponent<Collider>();
+            if (col) Destroy(col);
+            water.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            water.transform.localScale = new Vector3(256f, 256f, 1f);
+            water.transform.position = ToUnity(new SlVector3(128f, 128f, Session?.WaterHeight ?? 20f));
+            water.GetComponent<Renderer>().sharedMaterial = _waterMat;
+            _waterPlane = water.transform;
+        }
+
+        void PaintTerrain(Vector3[] verts, float waterH)
+        {
+            if (_terrainTex == null) return;
+            var sand = new Color(0.66f, 0.60f, 0.44f);
+            var grass = new Color(0.28f, 0.42f, 0.24f);
+            var rock = new Color(0.45f, 0.43f, 0.40f);
+            var snow = new Color(0.84f, 0.87f, 0.90f);
+            int stride = TerrainGrid + 1;
+            var cols = new Color[stride * stride];
+            for (int gy = 0; gy < stride; gy++)
+            {
+                for (int gx = 0; gx < stride; gx++)
+                {
+                    int i = gy * stride + gx;
+                    float rel = verts[i].y - waterH;
+                    Color c;
+                    if (rel < 2f) c = Color.Lerp(sand * 0.72f, sand, Mathf.Clamp01((rel + 4f) / 6f));
+                    else if (rel < 16f) c = Color.Lerp(sand, grass, Mathf.Clamp01((rel - 2f) / 5f));
+                    else if (rel < 34f) c = Color.Lerp(grass, rock, Mathf.Clamp01((rel - 16f) / 10f));
+                    else c = Color.Lerp(rock, snow, Mathf.Clamp01((rel - 34f) / 12f));
+                    cols[i] = c;
+                }
+            }
+            _terrainTex.SetPixels(cols);
+            _terrainTex.Apply(false, false);
         }
 
         void UpdateTerrain()
@@ -266,11 +320,18 @@ namespace SplatViewer.World
                     }
                 }
             }
+            if (_waterPlane != null)
+            {
+                var wp = _waterPlane.position;
+                var wh = Session.WaterHeight;
+                if (Mathf.Abs(wp.y - wh) > 0.05f) _waterPlane.position = new Vector3(wp.x, wh, wp.z);
+            }
             if (!changed) return;
             _terrainMesh.vertices = verts;
             _terrainMesh.RecalculateNormals();
             _terrainMesh.RecalculateBounds();
             if (_terrainCol) _terrainCol.sharedMesh = _terrainMesh;
+            PaintTerrain(verts, Session.WaterHeight);
         }
 
         // Avatars are drawn by AvatarBodies from their real appearance; this view only records where
