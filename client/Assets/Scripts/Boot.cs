@@ -76,6 +76,11 @@ namespace SplatViewer
             if (light == null) light = new GameObject("Lighting").AddComponent<ViewerLighting>();
             light.Level = Quality.Medium;
 
+            // Device tuning: tier, frame rate, heat, battery, memory and data saver.
+            var tuner = Object.FindAnyObjectByType<DeviceTuner>();
+            if (tuner == null) tuner = new GameObject("Tuner").AddComponent<DeviceTuner>();
+            tuner.Lighting = light;
+
             // The shape builder: real prim geometry, sculpts and mesh assets.
             var shapes = Object.FindAnyObjectByType<SplatViewer.World.ShapeBuilder>();
             if (shapes == null) shapes = new GameObject("Shapes").AddComponent<SplatViewer.World.ShapeBuilder>();

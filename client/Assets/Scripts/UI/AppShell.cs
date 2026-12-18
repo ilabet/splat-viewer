@@ -1057,6 +1057,8 @@ namespace SplatViewer.UI
             TextButton(_sheetBody, "Medium", () => Lighting?.SetQuality(SplatViewer.World.Quality.Medium), Accent, 28, 0f);
             TextButton(_sheetBody, "High", () => Lighting?.SetQuality(SplatViewer.World.Quality.High), Dim, 28, 0f);
             Toggle("High quality textures", Session.HighQualityTextures, on => Session.HighQualityTextures = on);
+            Toggle("Data saver (smaller textures)", SplatViewer.World.DeviceTuner.DataSaver, on => SplatViewer.World.DeviceTuner.DataSaver = on);
+            Toggle("Battery saver (30 fps)", SplatViewer.World.DeviceTuner.BatterySaver, on => SplatViewer.World.DeviceTuner.BatterySaver = on);
 
             Section("Controls");
             Toggle("Fly", false, on => Session.Fly(on));

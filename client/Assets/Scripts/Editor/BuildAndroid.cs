@@ -24,10 +24,13 @@ namespace SplatViewer.Editor
         public static void Build() => Run(false);
 
         [MenuItem("Splat Viewer/Build Android AAB")]
+        public static void BuildAabMenu() => Run(true);
+
         public static void Run(bool appBundle)
         {
             EnsureViewerIdentity();
             ConfigurePlayer();
+            EditorUserBuildSettings.buildAppBundle = appBundle;      // Play needs a bundle, not an APK
 
             var dir = Path.Combine(Directory.GetCurrentDirectory(), "Build", "Android");
             Directory.CreateDirectory(dir);
@@ -44,6 +47,23 @@ namespace SplatViewer.Editor
                 throw new BuildFailedException($"Splat Viewer build failed: {report.summary.result}");
             Debug.Log($"Splat Viewer built {report.summary.outputPath} ({report.summary.totalSize / (1024 * 1024)} MB)");
         }
+
+        // Release signing comes from the environment so the keystore and its passwords never enter the
+        // repository: SPLAT_KEYSTORE (path), SPLAT_KEYSTORE_PASS, SPLAT_KEY_ALIAS, SPLAT_KEY_PASS.
+        // Without them the build is signed with Unity's debug key, which Google Play refuses.
+        static void ConfigureSigning()
+        {
+            var path = Environment.GetEnvironmentVariable("SPLAT_KEYSTORE");
+            if (string.IsNullOrEmpty(path)) { PlayerSettings.Android.useCustomKeystore = false; return; }
+            PlayerSettings.Android.useCustomKeystore = true;
+            PlayerSettings.Android.keystoreName = path;
+            PlayerSettings.Android.keystorePass = Environment.GetEnvironmentVariable("SPLAT_KEYSTORE_PASS");
+            PlayerSettings.Android.keyaliasName = Environment.GetEnvironmentVariable("SPLAT_KEY_ALIAS");
+            PlayerSettings.Android.keyaliasPass = Environment.GetEnvironmentVariable("SPLAT_KEY_PASS");
+        }
+
+        // Batch entry for the Play Store: a signed AAB. Use -executeMethod SplatViewer.Editor.BuildAndroid.BuildAab
+        public static void BuildAab() => Run(true);
 
         static string[] Scenes()
         {
@@ -103,6 +123,7 @@ namespace SplatViewer.Editor
             });
             PlayerSettings.colorSpace = ColorSpace.Linear;
             EditorUserBuildSettings.buildAppBundle = false;
+            ConfigureSigning();
             Debug.Log("Splat Viewer: Android player configured (IL2CPP/ARM64, Vulkan+GLES3, Linear).");
         }
     }

@@ -31,13 +31,19 @@ namespace SplatViewer.World
         }
 
         // Size by LOD ring: full detail near, 256 px in the middle, 128 px far away.
-        public static int SizeFor(LodRing ring) => ring switch
+        // SizeScale is 0.5 in data-saver mode (see DeviceTuner); sizes never go under 64 px.
+        public static float SizeScale = 1f;
+        public static int SizeFor(LodRing ring)
         {
-            LodRing.Near => 512,
-            LodRing.Mid => 256,
-            LodRing.Far => 128,
-            _ => 0,
-        };
+            int px = ring switch { LodRing.Near => 512, LodRing.Mid => 256, LodRing.Far => 128, _ => 0 };
+            return px == 0 ? 0 : Mathf.Max(64, (int)(px * SizeScale));
+        }
+
+        // Drops the cache's hold on textures; called when the phone is low on memory. Entries are re-fetched on demand.
+        public void Trim()
+        {
+            _done.Clear();           // textures still on screen stay alive; the rest are unloaded by Unity
+        }
 
         // The same sizes, asked for by the LOD ring system.
         public static LodRing ToRing(Ring ring) => ring switch
