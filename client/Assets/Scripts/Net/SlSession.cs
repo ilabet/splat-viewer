@@ -40,7 +40,18 @@ namespace SplatViewer.Net
         // first/last/password are used for this login only; nothing is written to disk.
         public async Task<LoginResult> Login(string firstName, string lastName, string password, string grid = "agni")
         {
-            var ticket = await _gateway.Ticket(grid);
+            Ticket ticket;
+            try
+            {
+                ticket = _gateway != null && _gateway.HasGateway
+                    ? await _gateway.Ticket(grid)
+                    : GatewayClient.DirectTicket(grid);
+            }
+            catch
+            {
+                // A dead or unreachable gateway must never block Second Life sign-in.
+                ticket = GatewayClient.DirectTicket(grid);
+            }
             var r = new LoginResult { Grid = grid, LoginServer = ticket.LoginUri };
 
             // Everything Second Life is done by IlSession, which only exists when the protocol

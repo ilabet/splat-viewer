@@ -64,5 +64,12 @@ namespace SplatViewer.World
             Ring.Far => 128,
             _ => 0,
         };
+
+        public static int AvatarDetail(Ring ring) => ring switch
+        {
+            Ring.Near => 2,
+            Ring.Mid => 1,
+            _ => 0,
+        };
     }
 }

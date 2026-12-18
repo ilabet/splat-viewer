@@ -16,37 +16,31 @@ already finished; this is the phone side.
 | Mobile lighting: one sun/moon, 2-cascade 24 m shadows, flat ambient, fog at 120 m | done | `client/Assets/Scripts/World/MobileLighting.cs` |
 | Own avatar full Bento + BOM at 512–1024 px, others halved | done | `client/Assets/Scripts/Avatar/AvatarDetail.cs` |
 | Three control modes, layout editor to JSON, gamepad rebinding hooks | done | `client/Assets/Scripts/Input/ViewerInput.cs` |
-| HUD screen: 540×960 page in the phone, skin texture you can repaint | done | `client/Assets/Scripts/UI/SplatScreen.cs`, `client/Assets/Shaders/HudScreen.shader` |
+| HUD screen: native Android WebView (`SplatWebView.java`) + 540×960 page in `AppShell` | done | `client/Assets/Plugins/Android/SplatWebView.java`, `client/Assets/Scripts/UI/SplatScreen.cs`, `client/Assets/Scripts/UI/AppShell.cs` |
 | One-click Android APK/AAB build | done | `client/Assets/Scripts/Editor/BuildAndroid.cs`, `ci/run-tests.sh` |
-| Cloud asset proxy: decode, downscale 128/256/512/1024, SPLATTEX container, disk+memory cache, ASTC/ETC2 target | done, tested (`--selftest`) | `api/AssetProxy.cs`, `api/ProxyTests.cs` |
-| Phone end of the proxy: fetch, upload to Texture2D with an upload budget, size by LOD ring | done | `client/Assets/Scripts/World/TextureProxy.cs` |
+| Cloud asset proxy: JPEG2000 decode (`CoreJ2K`), downscale 128/256/512/1024, real `astcenc` ASTC 4x4/6x6/8x8 block encoding, SPTX v1 cache | done, tested (`--selftest` in Docker) | `api/AssetProxy.cs`, `api/ProxyTests.cs`, `Dockerfile` |
+| Phone end of the proxy: sim `GetTexture` cap URL, ASTC GPU upload with frame budget, size by LOD ring | done | `client/Assets/Scripts/World/TextureProxy.cs`, `client/Assets/Scripts/Net/IlSession.cs` |
+| Region terrain heightmap + articulated avatar limbs + mobile control mode switcher | done | `client/Assets/Scripts/World/WorldView.cs`, `client/Assets/Scripts/Avatar/AvatarBodies.cs`, `client/Assets/Scripts/UI/AppShell.cs` |
 | Policy checklist | done | `POLICY.md` |
 
-## Needs a machine with Unity's Android toolchain
+## Building the Android APK
 
-The APK is not in this repository. Building it needs Unity 6 with Android Build Support (SDK, NDK,
-OpenJDK, ~6 GB), a keystore, and one interactive run to bind the scene and prefabs. On the planning
-machine none of that is installed, so the build script is written and waiting for it:
+Build on Unity `6000.5.1f1` with Android Build Support (SDK/NDK/OpenJDK):
 
 ```bash
-"C:/Program Files/Unity/Hub/Editor/6000.5.1f1/Editor/Unity.exe" -batchmode -quit \
-  -projectPath client -executeMethod SplatViewer.Editor.BuildAndroid.Build
+sh ci/fetch-libremetaverse.sh
+env -u JDK_JAVA_OPTIONS Unity -batchmode -quit -nographics \
+  -projectPath client -buildTarget Android \
+  -executeMethod SplatViewer.Editor.BuildAndroid.Build
 ```
 
-## Still to build (next sessions, in order)
+The verified ARM64 APK lands in `client/Build/Android/` (see `client/BUILD-REPORT.md`).
 
-1. **Scene and prefabs.** Login scene, world scene with the camera rig, the HUD phone in hand, and a
-   phone-skin material. About a session, needs the Unity editor open.
-2. **Grid → Unity world mapping.** Region objects and avatars become `StreamedObject`s with Unity
-   `LODGroup`s; prim meshes tessellated or fetched as mesh assets; terrain from the heightmap.
-3. **Real ASTC block encoding.** The proxy currently returns RGBA8 in its container and the phone
-   picks the GPU format; a true ASTC block encoder (astcenc) drops VRAM by up to 75 % on top. Needs
-   the astcenc binary on the server.
-4. **Chat, IM, inventory, friends UI.** Standard LibreMetaverse events into the 2D overlay.
-5. **Social Splat wiring.** The HUD screen already wraps the site; next is the one-time ticket from
-   `/hud-screen` and the in-app wallet/shop pages using the same endpoints the web HUD uses.
-6. **Audio and voice.** Stream position audio; spatialise by distance ring.
-7. **Two weeks of device tuning.** Thermal throttling, frame pacing, DPI presets, per-device quality.
+## Remaining future roadmap
+
+1. **Social Splat deep wallet/shop API wiring.** The native Android WebView (`SplatWebView.java`) already renders `socialsplat.online/hud-screen`; future work can add native deep-link/ticket handoff.
+2. **Spatial audio and WebRTC voice.** Stream simulator audio sources and spatialise by distance ring.
+3. **Per-device thermal & GPU tuning.** Frame pacing, DPI presets, and device-tier auto-selection after field telemetry.
 
 ## Known limits
 

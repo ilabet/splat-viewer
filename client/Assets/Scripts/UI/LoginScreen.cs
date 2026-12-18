@@ -29,7 +29,8 @@ namespace SplatViewer.UI
         // The Social Splat gateway. When it answers, the app uses its login token and its texture
         // proxy; when it does not, it logs in against Linden Lab directly after one second. So a
         // dead or moved host can never stop someone getting into Second Life.
-        public string GatewayUrl = "https://social-splat-mobile.up.railway.app";
+        public const string DefaultGateway = "https://social-splat-mobile.up.railway.app";
+        public string GatewayUrl = DefaultGateway;
 
         // A hosted gateway is a moving target: this field is saved on the device so a new URL can be
         // typed in without a new build.
@@ -130,17 +131,34 @@ namespace SplatViewer.UI
 
             GatewayField = Field(form, new Vector2(0.5f, 1f), new Vector2(0, -1150), "https://your-gateway", InputField.ContentType.Standard, false);
             // An empty saved value means "log in directly", which is a real choice and must survive a
-            // restart. Only a device that has never been given a gateway takes the built-in one.
-            GatewayField.text = PlayerPrefs.GetString("splat.gateway", GatewayUrl) ?? GatewayUrl;
+            // restart. Migrate any retired viewer.socialsplat.online value (scene or PlayerPrefs) to the live Railway gateway.
+            if (string.IsNullOrWhiteSpace(GatewayUrl) ||
+                GatewayUrl.IndexOf("viewer.socialsplat.online", StringComparison.OrdinalIgnoreCase) >= 0)
+                GatewayUrl = DefaultGateway;
+            var savedGw = PlayerPrefs.GetString("splat.gateway", GatewayUrl) ?? GatewayUrl;
+            if (savedGw.IndexOf("viewer.socialsplat.online", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                savedGw = DefaultGateway;
+                PlayerPrefs.SetString("splat.gateway", savedGw);
+            }
+            GatewayField.text = savedGw;
             if (!PlayerPrefs.HasKey("splat.gateway")) PlayerPrefs.SetString("splat.gateway", GatewayUrl);
-            GatewayUrl = GatewayField.text;
+            GatewayUrl = GatewayField.text.Trim();
             GatewayField.onValueChanged.AddListener(v => { GatewayUrl = v.Trim(); PlayerPrefs.SetString("splat.gateway", GatewayUrl); });
 
             Status = Label(form, new Vector2(0.5f, 1f), new Vector2(0, -1280), Theme.Small, TextAnchor.MiddleCenter);
             Status.color = Theme.Blush;
             Status.rectTransform.sizeDelta = new Vector2(940f, 120f);
 
-            About = Label(form, new Vector2(0.5f, 1f), new Vector2(0, -1400), Theme.Tiny, TextAnchor.UpperCenter);
+            var musicLabel = Label(form, new Vector2(0.5f, 1f), new Vector2(0, -1380), Theme.Tiny, TextAnchor.MiddleLeft);
+            musicLabel.text = "MUSIC  \u00b7  Spotify or SoundCloud link (optional)";
+            musicLabel.color = Theme.Tertiary;
+            musicLabel.rectTransform.sizeDelta = new Vector2(900f, 40f);
+            var musicField = Field(form, new Vector2(0.5f, 1f), new Vector2(0, -1470), "https://open.spotify.com/...", InputField.ContentType.Standard, false);
+            musicField.text = MusicPlayer.Link;
+            musicField.onValueChanged.AddListener(v => MusicPlayer.Link = v);
+
+            About = Label(form, new Vector2(0.5f, 1f), new Vector2(0, -1610), Theme.Tiny, TextAnchor.UpperCenter);
             About.color = Theme.Tertiary;
             About.rectTransform.sizeDelta = new Vector2(940f, 200f);
 
@@ -170,7 +188,7 @@ namespace SplatViewer.UI
             content.anchorMin = new Vector2(0f, 1f);
             content.anchorMax = new Vector2(1f, 1f);
             content.pivot = new Vector2(0.5f, 1f);
-            content.sizeDelta = new Vector2(0f, 1640f);
+            content.sizeDelta = new Vector2(0f, 1920f);
             content.anchoredPosition = Vector2.zero;
 
             var sr = view.GetComponent<ScrollRect>();
@@ -380,8 +398,9 @@ namespace SplatViewer.UI
             }
             catch (Exception e)
             {
-                SetStatus("Couldn't reach the login service: " + e.Message);
-                OnError?.Invoke(e.Message);
+                var detail = e.InnerException != null ? $"{e.Message} ({e.InnerException.Message})" : e.Message;
+                SetStatus("Couldn't reach the login service: " + detail);
+                OnError?.Invoke(detail);
             }
             finally
             {
