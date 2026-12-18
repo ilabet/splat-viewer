@@ -1,0 +1,99 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<link rel="manifest" href="manifest.json"><title>Social Splat Mobile</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#05060f;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
+.screen{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;padding:24px}
+.screen.on{display:flex}
+#login{background:radial-gradient(circle at 50% 30%,#2a1a5e,#05060f 70%)}
+h1{margin:0 0 4px;font-size:28px;letter-spacing:1px}.sub{opacity:.6;margin-bottom:24px}
+input,select,button{width:100%;max-width:340px;padding:14px;margin:6px 0;border-radius:12px;border:1px solid #ffffff30;background:#ffffff12;color:#fff;font-size:16px}
+button{background:linear-gradient(135deg,#7c4dff,#22d3ee);border:0;font-weight:700}
+#err{color:#ff7a7a;min-height:20px;font-size:14px;text-align:center}
+#load{background:radial-gradient(circle at 50% 40%,#12304a,#05060f 75%)}
+#plumb{width:140px;height:140px;filter:drop-shadow(0 0 30px #22e3a0)}
+.bar{width:80%;max-width:360px;height:8px;border-radius:8px;background:#ffffff20;margin-top:28px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#22e3a0,#22d3ee);transition:width .4s}
+#tip{margin-top:20px;opacity:.8;text-align:center;max-width:320px;min-height:44px}
+#status{opacity:.5;font-size:13px;margin-top:6px}
+#music{width:100%;max-width:360px;margin-top:18px}
+#music iframe{width:100%;border:0;border-radius:12px}
+#game{background:#000}canvas{position:absolute;inset:0;width:100%;height:100%}
+#hud{position:absolute;top:env(safe-area-inset-top,10px);left:10px;right:10px;font-size:13px;text-shadow:0 1px 4px #000}
+#tabs{position:absolute;top:34px;left:10px;z-index:9;display:flex;gap:6px}#tabs button{width:auto;margin:0;padding:8px 14px;font-size:13px}
+#chatlog{position:absolute;bottom:70px;left:10px;right:10px;max-height:30%;overflow:auto;font-size:13px}
+#bar2{position:absolute;bottom:10px;left:10px;right:10px;display:flex;gap:6px}#bar2 input,#bar2 button{margin:0;width:auto}#bar2 input{flex:1}
+</style></head><body>
+<div id="login" class="screen on">
+ <h1>Social Splat Mobile</h1><div class="sub">Second Life, in your pocket</div>
+ <input id="u" placeholder="Avatar name (First Last)" autocapitalize="off" autocomplete="username">
+ <input id="p" type="password" placeholder="Password" autocomplete="current-password">
+ <select id="g"><option value="agni">Second Life (Main grid)</option><option value="aditi">Beta grid</option></select>
+ <input id="m" placeholder="Music: Spotify or SoundCloud link (optional)">
+ <input id="s" placeholder="Social Splat site link (https://…)">
+ <button id="go">Enter Second Life</button><div id="err"></div>
+</div>
+<div id="load" class="screen">
+ <svg id="plumb" viewBox="0 0 100 100"><g id="pg"><polygon points="50,4 82,50 50,96 18,50" fill="#22e3a0"/><polygon points="50,4 82,50 50,50" fill="#9bffd6"/><polygon points="50,4 18,50 50,50" fill="#13b57d"/></g></svg>
+ <div id="tip"></div><div class="bar"><i id="fill"></i></div><div id="status"></div><div id="music"></div>
+</div>
+<div id="game" class="screen"><canvas id="c"></canvas><div id="hud"></div><div id="tabs"><button id="tv">Viewer</button><button id="ts">Social Splat</button></div><iframe id="splat" allow="autoplay; clipboard-write" style="display:none;position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;z-index:5"></iframe><div id="chatlog"></div>
+ <div id="bar2"><input id="msg" placeholder="Say something"><button id="send">Send</button></div></div>
+<script type="module">
+import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+const $=id=>document.getElementById(id), show=id=>{document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id===id))};
+const tips=['Tip: Your avatar is your first impression. Dress it well.','Did you know? Second Life has been running since 2003.','Tip: Say hi. Most residents are friendly.','Tip: Social Splat Mobile syncs your Splat profile.','Tip: Tap and drag to look around.'];
+let tipI=0,tipT;
+const setP=(p,s)=>{$('fill').style.width=p+'%';$('status').textContent=s};
+let rot=0;(function spin(){rot+=1.2;$('pg').setAttribute('transform',`rotate(0)`);$('plumb').style.transform=`rotateY(${rot}deg)`;requestAnimationFrame(spin)})();
+
+async function music(url){
+  if(!url)return;
+  try{const r=await fetch('/api/oembed?url='+encodeURIComponent(url));const j=await r.json();
+  if(j.html)$('music').innerHTML=j.html.replace(/height="\d+"/,'height="'+(/spotify/.test(url)?152:166)+'"');}catch{}
+}
+$('s').value=localStorage.ssurl||'';fetch('/api/config').then(r=>r.json()).then(c=>{if(c.socialSplatUrl&&!$('s').value)$('s').value=c.socialSplatUrl});
+$('go').onclick=async()=>{
+  localStorage.ssurl=$('s').value.trim();
+  $('err').textContent='';const m=$('m').value.trim();
+  show('load');$('tip').textContent=tips[0];tipT=setInterval(()=>$('tip').textContent=tips[++tipI%tips.length],3500);
+  music(m);setP(10,'Contacting the grid...');
+  try{
+    const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({first:$('u').value.trim(),password:$('p').value,grid:$('g').value})});
+    const j=await r.json();if(!r.ok)throw new Error(j.error);
+    setP(60,'Logged in as '+j.name);await new Promise(r=>setTimeout(r,800));
+    setP(90,'Rezzing '+(j.region||'region')+'...');await new Promise(r=>setTimeout(r,800));setP(100,'Welcome');
+    clearInterval(tipT);startGame(j);
+  }catch(e){clearInterval(tipT);show('login');$('err').textContent=e.message}
+};
+function startGame(j){
+  show('game');$('hud').textContent=`${j.name} · ${j.region}`;
+  const c=$('c'),ren=new THREE.WebGLRenderer({canvas:c,antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));
+  const sc=new THREE.Scene();sc.background=new THREE.Color(0x87b8ff);sc.fog=new THREE.Fog(0x87b8ff,20,120);
+  const cam=new THREE.PerspectiveCamera(60,1,.1,300);
+  sc.add(new THREE.HemisphereLight(0xffffff,0x446644,1.1));
+  const g=new THREE.Mesh(new THREE.PlaneGeometry(400,400),new THREE.MeshStandardMaterial({color:0x4f9d5a}));g.rotation.x=-Math.PI/2;sc.add(g);
+  const av=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.35,1,4,12),new THREE.MeshStandardMaterial({color:0xb06cff}));body.position.y=.9;
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.25,16,16),new THREE.MeshStandardMaterial({color:0xffd2b0}));head.position.y=1.75;av.add(body,head);sc.add(av);
+  let yaw=0;addEventListener('pointermove',e=>{if(e.buttons)yaw-=e.movementX*.01});
+  const rs=()=>{ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};rs();addEventListener('resize',rs);
+  (function f(){cam.position.set(Math.sin(yaw)*5,2.5,Math.cos(yaw)*5);cam.lookAt(0,1.4,0);ren.render(sc,cam);requestAnimationFrame(f)})();
+  const log=t=>{const d=document.createElement('div');d.textContent=t;$('chatlog').append(d);$('chatlog').scrollTop=1e9};
+  const dots=new Map();const dotGeo=new THREE.SphereGeometry(.3,12,12);
+  const ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?token='+j.token);
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.t==='chat')log(m.from+': '+m.text);
+    else if(m.t==='status'||m.t==='error')log('['+m.text+']');
+    else if(m.t==='avatars'){const seen=new Set();
+      m.list.forEach(a=>{if(a.you||a.x==null)return;seen.add(a.id);let d=dots.get(a.id);
+        if(!d){d=new THREE.Mesh(dotGeo,new THREE.MeshStandardMaterial({color:0xff6ca8}));d.position.y=1;sc.add(d);dots.set(a.id,d)}
+        const me=m.list.find(x=>x.you);d.position.x=(a.x-(me?.x??128))/2;d.position.z=(a.y-(me?.y??128))/-2});
+      dots.forEach((d,k)=>{if(!seen.has(k)){sc.remove(d);dots.delete(k)}});
+      $('hud').textContent=`${j.name} · ${j.region} · ${seen.size} nearby`}};
+  ws.onclose=()=>log('[Disconnected]');
+  $('send').onclick=()=>{const t=$('msg').value;if(t){ws.send(JSON.stringify({t:'chat',text:t}));$('msg').value=''}};
+  $('tv').onclick=()=>$('splat').style.display='none';
+  $('ts').onclick=()=>{const u=localStorage.ssurl;if(!u)return log('[Set the Social Splat link on the login screen]');
+    if($('splat').src!==u)$('splat').src=u;$('splat').style.display='block'};
+}
+</script></body></html>
