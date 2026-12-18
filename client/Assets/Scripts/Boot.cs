@@ -37,11 +37,15 @@ namespace SplatViewer
 
         async Task EnterWorld()
         {
+            LoadingScreen.Show("Entering " + (PlayerPrefs.GetString("splat.lastregion", "the world")));
             await Task.Delay(600);
             var load = SceneManager.LoadSceneAsync(WorldBuildIndex);
             if (load == null) { Debug.LogError($"Social Splat Mobile: {WorldScene} scene is not in the build."); return; }
-            load.completed += _ => WireWorld();
+            load.completed += _ => { WireWorld(); LoadingScreen.Progress(0.95f, "Rezzing your surroundings"); _ = HideWhenReady(); };
         }
+
+        // Keep the loading screen up a few seconds so the first textures and avatars stream in behind it.
+        async Task HideWhenReady() { await Task.Delay(4000); LoadingScreen.Hide(); }
 
         // The World scene has the camera, the sun and the HUD; this hands it the live session.
         void WireWorld()
@@ -71,6 +75,11 @@ namespace SplatViewer
             var light = Object.FindAnyObjectByType<ViewerLighting>();
             if (light == null) light = new GameObject("Lighting").AddComponent<ViewerLighting>();
             light.Level = Quality.Medium;
+
+            // Device tuning: tier, frame rate, heat, battery, memory and data saver.
+            var tuner = Object.FindAnyObjectByType<DeviceTuner>();
+            if (tuner == null) tuner = new GameObject("Tuner").AddComponent<DeviceTuner>();
+            tuner.Lighting = light;
 
             // The shape builder: real prim geometry, sculpts and mesh assets.
             var shapes = Object.FindAnyObjectByType<SplatViewer.World.ShapeBuilder>();

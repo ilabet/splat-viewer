@@ -140,7 +140,15 @@ namespace SplatViewer.UI
             Status.color = Theme.Blush;
             Status.rectTransform.sizeDelta = new Vector2(940f, 120f);
 
-            About = Label(form, new Vector2(0.5f, 1f), new Vector2(0, -1400), Theme.Tiny, TextAnchor.UpperCenter);
+            var musicLabel = Label(form, new Vector2(0.5f, 1f), new Vector2(0, -1370), Theme.Tiny, TextAnchor.MiddleLeft);
+            musicLabel.text = "MUSIC  \u00b7  Spotify or SoundCloud link (optional)";
+            musicLabel.color = Theme.Tertiary;
+            musicLabel.rectTransform.sizeDelta = new Vector2(900f, 40f);
+            var musicField = Field(form, new Vector2(0.5f, 1f), new Vector2(0, -1460), "https://open.spotify.com/...", InputField.ContentType.Standard, false);
+            musicField.text = SplatViewer.UI.MusicPlayer.Link;
+            musicField.onValueChanged.AddListener(v => SplatViewer.UI.MusicPlayer.Link = v);
+
+            About = Label(form, new Vector2(0.5f, 1f), new Vector2(0, -1600), Theme.Tiny, TextAnchor.UpperCenter);
             About.color = Theme.Tertiary;
             About.rectTransform.sizeDelta = new Vector2(940f, 200f);
 
@@ -170,7 +178,7 @@ namespace SplatViewer.UI
             content.anchorMin = new Vector2(0f, 1f);
             content.anchorMax = new Vector2(1f, 1f);
             content.pivot = new Vector2(0.5f, 1f);
-            content.sizeDelta = new Vector2(0f, 1640f);
+            content.sizeDelta = new Vector2(0f, 1900f);
             content.anchoredPosition = Vector2.zero;
 
             var sr = view.GetComponent<ScrollRect>();
