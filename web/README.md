@@ -1,4 +1,6 @@
 # web/ — Social Splat Mobile, web and Capacitor build
+> The Unity client (`client/`) is the main viewer. This folder is a lightweight web fallback that can build a test APK without Unity.
+
 
 A lightweight companion to the Unity client: a phone web app (wrapped as an Android APK with Capacitor)
 with a Sims-style loading screen, Spotify/SoundCloud music, Second Life login, live local chat,
