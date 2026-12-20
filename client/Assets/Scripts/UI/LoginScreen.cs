@@ -47,6 +47,7 @@ namespace SplatViewer.UI
         bool _lastLandscape;
         int _lastW, _lastH;
         string _splatPath = "/";
+        bool _webLoaded;
         bool _settingsOpen;
         bool _portraitBrowse;
 
@@ -392,7 +393,7 @@ namespace SplatViewer.UI
         void NavigateSplat(string path)
         {
             _splatPath = string.IsNullOrEmpty(path) ? "/" : (path.StartsWith("/") ? path : "/" + path);
-            UpdateWebView();
+            UpdateWebView(true);
         }
 
         void RefreshLayout(bool forceWeb)
@@ -434,10 +435,10 @@ namespace SplatViewer.UI
                 _rightPane.offsetMax = new Vector2(0f, -92f);
             }
 
-            if (forceWeb || !_settingsOpen) UpdateWebView();
+            if (forceWeb || !_settingsOpen) UpdateWebView(false);
         }
 
-        void UpdateWebView()
+        void UpdateWebView(bool navigate)
         {
             if (_settingsOpen || _busy)
             {
@@ -462,7 +463,8 @@ namespace SplatViewer.UI
                 ? Mathf.RoundToInt(sa.width * 0.64f)
                 : Mathf.RoundToInt(sa.width);
             var height = Mathf.Max(200, Mathf.RoundToInt(sa.height) - navPx);
-            var url = SplatScreen.DefaultSite + _splatPath;
+            var url = (navigate || !_webLoaded) ? (SplatScreen.DefaultSite + _splatPath) : "";
+            _webLoaded = true;
             SplatScreen.ShowOverlay(url, new Rect(left, top, width, height));
 #endif
         }
