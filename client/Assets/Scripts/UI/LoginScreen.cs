@@ -721,6 +721,7 @@ namespace SplatViewer.UI
         {
             for (int i = _galleryBody.childCount - 1; i >= 0; i--) Destroy(_galleryBody.GetChild(i).gameObject);
             ClearGalleryTextures();
+            _galleryBody.anchoredPosition = Vector2.zero;
 
             var files = PhotoGallery.ListNewestFirst();
             if (files.Count == 0)
