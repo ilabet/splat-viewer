@@ -841,7 +841,7 @@ namespace SplatViewer.UI
                 _rightPane.offsetMax = new Vector2(0f, -88f);
             }
 
-            if (forceWeb || _webLoaded) UpdateWebView(forceWeb);
+            UpdateWebView(forceWeb);
         }
 
         void UpdateWebView(bool navigate)
