@@ -729,6 +729,7 @@ namespace SplatViewer.UI
             }
 
             _busy = true;
+            var signedIn = false;
             SplatScreen.HideOverlay();
             if (SignIn) SignIn.interactable = false;
             SetStatus("Logging in\u2026");
@@ -738,6 +739,7 @@ namespace SplatViewer.UI
                 var result = await LoginBridge.SignIn(parts[0], parts[1], pass, grid, GatewayUrl);
                 if (result.Ok)
                 {
+                    signedIn = true;
                     if (Password) Password.text = "";   // never keep the password around
                     SetStatus($"In world as {result.Avatar}");
                     OnLoggedIn?.Invoke(result);
@@ -758,6 +760,7 @@ namespace SplatViewer.UI
             {
                 _busy = false;
                 if (SignIn) SignIn.interactable = true;
+                if (!signedIn) UpdateWebView(false);
             }
         }
 
