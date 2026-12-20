@@ -69,6 +69,34 @@ namespace SplatViewer.UI
             return null;
         }
 
+        public static Texture2D LoadThumbnail(string path, int maxWidth = 360, int maxHeight = 240)
+        {
+            var full = LoadTexture(path);
+            if (full == null) return null;
+            if (full.width <= maxWidth && full.height <= maxHeight) return full;
+            try
+            {
+                float scale = Mathf.Min((float)maxWidth / full.width, (float)maxHeight / full.height);
+                int w = Mathf.Max(1, Mathf.RoundToInt(full.width * scale));
+                int h = Mathf.Max(1, Mathf.RoundToInt(full.height * scale));
+                var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
+                var prev = RenderTexture.active;
+                Graphics.Blit(full, rt);
+                RenderTexture.active = rt;
+                var thumb = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                thumb.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                thumb.Apply(false, true);
+                RenderTexture.active = prev;
+                RenderTexture.ReleaseTemporary(rt);
+                UnityEngine.Object.Destroy(full);
+                return thumb;
+            }
+            catch
+            {
+                return full;
+            }
+        }
+
         public static void Delete(string path)
         {
             try { if (!string.IsNullOrEmpty(path) && File.Exists(path)) File.Delete(path); } catch { }

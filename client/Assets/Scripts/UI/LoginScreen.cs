@@ -81,6 +81,7 @@ namespace SplatViewer.UI
         RectTransform _gallerySheet, _galleryBody;
         RectTransform _lightbox;
         RawImage _lightboxImg;
+        Texture2D _lightboxTex;
         Text _lightboxCaption;
         string _lightboxPath;
         Text _profileLabel;
@@ -663,14 +664,14 @@ namespace SplatViewer.UI
             var del = PillBtn(_lightbox, "Delete", new Color(0.75f, 0.22f, 0.34f, 1f), Color.white, () =>
             {
                 PhotoGallery.Delete(_lightboxPath);
-                _lightbox.gameObject.SetActive(false);
+                CloseLightbox();
                 PopulateGallery();
             });
             var dr = del.GetComponent<RectTransform>();
             dr.anchorMin = dr.anchorMax = new Vector2(0.76f, 0.08f);
             dr.sizeDelta = new Vector2(140f, 52f);
 
-            var back = PillBtn(_lightbox, "Close", SplatBlush, PillInk, () => _lightbox.gameObject.SetActive(false));
+            var back = PillBtn(_lightbox, "Close", SplatBlush, PillInk, CloseLightbox);
             var br = back.GetComponent<RectTransform>();
             br.anchorMin = br.anchorMax = new Vector2(0.89f, 0.08f);
             br.sizeDelta = new Vector2(140f, 52f);
@@ -678,8 +679,16 @@ namespace SplatViewer.UI
             _lightbox.gameObject.SetActive(false);
         }
 
+        void CloseLightbox()
+        {
+            if (_lightbox) _lightbox.gameObject.SetActive(false);
+            if (_lightboxImg) _lightboxImg.texture = null;
+            if (_lightboxTex != null) { Destroy(_lightboxTex); _lightboxTex = null; }
+        }
+
         void ClearGalleryTextures()
         {
+            CloseLightbox();
             foreach (var tex in _galleryTextures) if (tex != null) Destroy(tex);
             _galleryTextures.Clear();
         }
@@ -699,9 +708,12 @@ namespace SplatViewer.UI
                 return;
             }
 
-            foreach (var path in files)
+            const int MaxGalleryThumbs = 24;
+            int shown = Mathf.Min(files.Count, MaxGalleryThumbs);
+            for (int idx = 0; idx < shown; idx++)
             {
-                var tex = PhotoGallery.LoadTexture(path);
+                var path = files[idx];
+                var tex = PhotoGallery.LoadThumbnail(path, 360, 240);
                 if (tex == null) continue;
                 _galleryTextures.Add(tex);
 
@@ -727,12 +739,14 @@ namespace SplatViewer.UI
                 cr.offsetMax = new Vector2(-8f, 0f);
 
                 var capturedPath = path;
-                var capturedTex = tex;
+                var capturedThumb = tex;
                 var capturedLabel = label;
                 tile.GetComponent<Button>().onClick.AddListener(() =>
                 {
+                    CloseLightbox();
                     _lightboxPath = capturedPath;
-                    _lightboxImg.texture = capturedTex;
+                    _lightboxTex = PhotoGallery.LoadTexture(capturedPath);
+                    _lightboxImg.texture = _lightboxTex != null ? _lightboxTex : capturedThumb;
                     _lightboxCaption.text = capturedLabel;
                     _lightbox.gameObject.SetActive(true);
                 });
