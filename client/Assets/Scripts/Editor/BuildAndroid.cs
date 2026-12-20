@@ -121,10 +121,6 @@ namespace SplatViewer.Editor
                 PlayerSettings.Android.keyaliasPass = aliasPass;
                 Debug.Log($"Splat Viewer: release keystore signing enabled ({alias}).");
             }
-            else
-            {
-                PlayerSettings.Android.useCustomKeystore = false;
-            }
             Debug.Log($"Splat Viewer: Android player configured (IL2CPP/ARM64, Vulkan+GLES3, Linear, AAB={appBundle}).");
         }
     }
