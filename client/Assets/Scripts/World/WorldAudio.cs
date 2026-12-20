@@ -142,10 +142,21 @@ namespace SplatViewer.World
         void PlayAt(AudioClip clip, Vector3 pos, float gain)
         {
             if (_pool.Count == 0) return;
-            var src = _pool[_cursor++ % _pool.Count];
+            AudioSource src = null;
+            for (int i = 0; i < _pool.Count; i++)
+            {
+                var candidate = _pool[(_cursor + i) % _pool.Count];
+                if (!candidate.isPlaying) { src = candidate; _cursor = (_cursor + i + 1) % _pool.Count; break; }
+            }
+            if (src == null)
+            {
+                src = _pool[_cursor++ % _pool.Count];
+                src.Stop();
+            }
             src.transform.position = pos;
+            src.clip = clip;
             src.volume = gain;
-            src.PlayOneShot(clip);
+            src.Play();
         }
     }
 }
