@@ -94,6 +94,18 @@ namespace SplatViewer.UI
             }
         }
 
+        void OnDestroy()
+        {
+            SplatViewer.Avatar.AvatarTap.Tapped -= OpenPerson;
+            if (Session != null)
+            {
+                Session.Chat -= OnChat;
+                Session.Alert -= OnAlert;
+                Session.TeleportProgress -= OnTeleport;
+                Session.IMArrived -= OnImArrived;
+            }
+        }
+
         // ---- the frame ------------------------------------------------------------------------
         void BuildCanvas()
         {
