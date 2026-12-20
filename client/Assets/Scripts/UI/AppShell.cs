@@ -972,11 +972,12 @@ namespace SplatViewer.UI
 
         void BuildSplat()
         {
-            var nav = Row("Social Splat HUD", "Coins, shop, news & life HUD");
-            TextButton(nav, "Back", () => SplatScreen.GoBackOverlay(), Dim, 24, 130f);
-            TextButton(nav, "HUD", () => OpenSplatPage("/hud-screen"), Accent, 24, 130f);
-            TextButton(nav, "Shop", () => OpenSplatPage("/shop"), Dim, 24, 130f);
-            TextButton(nav, "News", () => OpenSplatPage("/news"), Dim, 24, 130f);
+            var nav = Row("Social Splat HUD", "Coins, wallet, shop, news & life HUD");
+            TextButton(nav, "Back", () => SplatScreen.GoBackOverlay(), Dim, 24, 110f);
+            TextButton(nav, "HUD", () => OpenSplatPage("/hud-screen"), Accent, 24, 110f);
+            TextButton(nav, "Wallet", () => OpenSplatPage("/wallet"), Dim, 24, 130f);
+            TextButton(nav, "Shop", () => OpenSplatPage("/shop"), Dim, 24, 110f);
+            TextButton(nav, "News", () => OpenSplatPage("/news"), Dim, 24, 110f);
             OpenSplatPage("/hud-screen");
         }
 
@@ -1006,6 +1007,9 @@ namespace SplatViewer.UI
 
         void BuildPlaces()
         {
+            var pos = Session.Position;
+            var nearby = Session.Avatars().Count();
+            Row($"Map  ·  {Session.RegionName}", $"Position {pos.X:0}, {pos.Y:0}, {pos.Z:0}  ·  {nearby} nearby  ·  Water {Session.WaterHeight:0} m");
             var field = Input(_sheetBody, "Region / x / y / z", "");
             TextButton(_sheetBody, "Teleport", () =>
             {
@@ -1241,10 +1245,20 @@ namespace SplatViewer.UI
             TextButton(_sheetBody, "Stand up / stop animating", () => Session.StopAnimating(), Dim, 28, 0f);
 
             Section("Performance & Audio");
+            var fps = PlayerPrefs.GetInt("splat.fps", 60);
+            var fpsRow = Row("Frame rate", fps == 30 ? "30 fps (battery saver)" : "60 fps (smooth)");
+            TextButton(fpsRow, "30", () => { PlayerPrefs.SetInt("splat.fps", 30); Application.targetFrameRate = 30; Refresh(true); }, fps == 30 ? Accent : Dim, 24, 100f);
+            TextButton(fpsRow, "60", () => { PlayerPrefs.SetInt("splat.fps", 60); Application.targetFrameRate = 60; Refresh(true); }, fps != 30 ? Accent : Dim, 24, 100f);
             Toggle("Data saver (256 px textures)", SplatViewer.World.TextureProxy.DataSaver, on =>
             {
                 SplatViewer.World.TextureProxy.DataSaver = on;
             });
+            Toggle("Mute in-world audio", SplatViewer.World.WorldAudio.Muted, on =>
+            {
+                SplatViewer.World.WorldAudio.Muted = on;
+            });
+            if (!string.IsNullOrEmpty(Session.ParcelMusicUrl))
+                Row("Parcel music", Session.ParcelMusicUrl);
             if (!string.IsNullOrEmpty(MusicPlayer.Link))
             {
                 var musicRow = Row("Music player", "");

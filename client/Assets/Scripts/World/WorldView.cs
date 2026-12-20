@@ -419,7 +419,28 @@ namespace SplatViewer.World
                 try
                 {
                     var face = faces.GetFace((byte)i);
-                    if (face != null && face.Valid) tex = face.TextureID;
+                    if (face != null && face.Valid)
+                    {
+                        tex = face.TextureID;
+                        var col = new Color(face.RGBA.R, face.RGBA.G, face.RGBA.B, face.RGBA.A);
+                        mats[i].color = col;
+                        if (col.a < 0.99f)
+                        {
+                            if (mats[i].HasProperty("_Surface")) mats[i].SetFloat("_Surface", 1f);
+                            if (mats[i].HasProperty("_SrcBlend")) mats[i].SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                            if (mats[i].HasProperty("_DstBlend")) mats[i].SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                            if (mats[i].HasProperty("_ZWrite")) mats[i].SetInt("_ZWrite", 0);
+                            mats[i].renderQueue = 3000;
+                        }
+                        if (face.Shiny != LibreMetaverse.Shininess.None && mats[i].HasProperty("_Smoothness"))
+                            mats[i].SetFloat("_Smoothness", (float)face.Shiny * 0.28f);
+                        if (face.Glow > 0.01f || face.Fullbright)
+                        {
+                            mats[i].EnableKeyword("_EMISSION");
+                            var strength = face.Fullbright ? Mathf.Max(0.85f, face.Glow * 2.5f) : face.Glow * 2.5f;
+                            mats[i].SetColor("_EmissionColor", new Color(col.r, col.g, col.b, 1f) * strength);
+                        }
+                    }
                 }
                 catch { }
                 if (tex != UUID.Zero) ApplyTexture(primId, tex, mats[i]);

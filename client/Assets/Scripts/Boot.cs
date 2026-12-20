@@ -162,6 +162,11 @@ namespace SplatViewer
             rig.Sit = () => session.SitOrStand();
             rig.Interact = () => session.TouchNearest();
 
+            // Spatial in-world audio & parcel music monitor.
+            var audio = Object.FindAnyObjectByType<WorldAudio>();
+            if (audio == null) audio = shell.gameObject.AddComponent<WorldAudio>();
+            audio.Session = session;
+
             // The touch controls live in the shell so they share its canvas and its sheet state.
             shell.BuildControls(rig);
             shell.FollowTarget = cam.transform;

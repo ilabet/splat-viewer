@@ -38,6 +38,8 @@ namespace SplatViewer.Net
         public event Action<UUID, List<LibreMetaverse.Animation>> Animations;
         public event Action<Thread> IMArrived;
         public event Action FriendsChanged;
+        public event Action<UUID, Vector3, float> SoundTriggered;
+        public string ParcelMusicUrl { get; private set; } = "";
 
         public static IlSession Create() => new IlSession();
 
@@ -279,6 +281,12 @@ namespace SplatViewer.Net
             };
             _client.Self.AlertMessage += (_, e) => Alert?.Invoke(e.Message);
             _client.Self.TeleportProgress += (_, e) => TeleportProgress?.Invoke(e.Message);
+            _client.Sound.SoundTrigger += (_, e) => SoundTriggered?.Invoke(e.SoundID, e.Position, e.Gain);
+            _client.Parcels.ParcelProperties += (_, e) =>
+            {
+                if (e?.Parcel != null && !string.IsNullOrEmpty(e.Parcel.MusicURL))
+                    ParcelMusicUrl = e.Parcel.MusicURL;
+            };
             _client.Network.SimChanged += (_, __) =>
             {
                 var name = _client.Network.CurrentSim?.Name;
