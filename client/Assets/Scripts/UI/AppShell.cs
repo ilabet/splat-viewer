@@ -188,10 +188,25 @@ namespace SplatViewer.UI
 
             _status = Label(bar.transform, "status", "", Theme.Tiny, Dim, TextAnchor.MiddleRight);
             var sr = _status.rectTransform;
-            sr.anchorMin = new Vector2(0.55f, 0f);
+            sr.anchorMin = new Vector2(0.50f, 0f);
             sr.anchorMax = new Vector2(1f, 1f);
             sr.offsetMin = Vector2.zero;
-            sr.offsetMax = new Vector2(-124f, 0f);
+            sr.offsetMax = new Vector2(-232f, 0f);
+
+            var snap = TextButton(bar.transform, "Photo", () =>
+            {
+                var saved = PhotoGallery.Capture(Session?.RegionName);
+                if (!string.IsNullOrEmpty(saved))
+                {
+                    OnAlert("Photo saved to Gallery");
+                    if (_status) _status.text = "Photo saved";
+                }
+            }, Accent, 22, 96f);
+            var pr = snap.GetComponent<RectTransform>();
+            pr.anchorMin = pr.anchorMax = new Vector2(1f, 0.5f);
+            pr.pivot = new Vector2(1f, 0.5f);
+            pr.sizeDelta = new Vector2(96f, 84f);
+            pr.anchoredPosition = new Vector2(-126f, 0f);
 
             var gear = TextButton(bar.transform, "\u2699", () => Toggle(Sheet.Settings), Ink, 36, 96f);
             var gr = gear.GetComponent<RectTransform>();

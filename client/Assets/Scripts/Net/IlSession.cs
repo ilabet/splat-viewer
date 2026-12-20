@@ -233,29 +233,31 @@ namespace SplatViewer.Net
             p.MAC = mac;                                   // the device's own MAC (Policy 2.c)
             p.UserAgent = $"SplatViewer/{Release.Version} ({Release.VersionId})";
             p.AgreeToTos = true;
-            // The token pair goes in the fields the login server actually reads. Options[] is only
-            // for extras; putting the token there is why a login would be refused.
             p.ReadCritical = true;
-            if (!string.IsNullOrEmpty(ticket.Token))
-            {
-                p.Token = ticket.Token;
-                if (!string.IsNullOrEmpty(ticket.TokenType))
-                    p.Options.Add($"token_type={ticket.TokenType}");
-            }
 
             var done = new TaskCompletionSource<bool>();
+            var failMsg = "";
             void OnProgress(object _, LoginProgressEventArgs e)
             {
                 if (e.Status == LoginStatus.Success) done.TrySetResult(true);
-                else if (e.Status == LoginStatus.Failed) done.TrySetResult(false);
+                else if (e.Status == LoginStatus.Failed)
+                {
+                    failMsg = !string.IsNullOrEmpty(e.Message) ? e.Message : (e.FailReason ?? "");
+                    done.TrySetResult(false);
+                }
             }
             _client.Network.LoginProgress += OnProgress;
             try
             {
                 _client.Network.BeginLogin(p);
                 var finished = await Task.WhenAny(done.Task, Task.Delay(timeout));
-                r.Ok = finished == done.Task && done.Task.Result;
-                r.Message = _client.Network.LoginMessage ?? "";
+                var timedOut = finished != done.Task;
+                r.Ok = !timedOut && done.Task.Result;
+                r.Message = !string.IsNullOrEmpty(failMsg)
+                    ? failMsg
+                    : (!string.IsNullOrEmpty(_client.Network.LoginMessage)
+                        ? _client.Network.LoginMessage
+                        : (timedOut ? "Login timed out waiting for Second Life. Check your internet connection." : ""));
                 if (r.Ok)
                 {
                     r.Avatar = _client.Self.Name ?? (first + " " + last);

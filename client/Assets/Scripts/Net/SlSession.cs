@@ -102,9 +102,10 @@ namespace SplatViewer.Net
                 foreach (var c in raw)
                     if (Uri.IsHexDigit(c)) hex.Append(char.ToLowerInvariant(c));
                 var mac = hex.ToString();
-                return mac.Length >= 12 ? mac.Substring(0, 12) : mac.PadRight(12, '0');
+                mac = mac.Length >= 12 ? mac.Substring(0, 12) : mac.PadRight(12, '0');
+                return $"{mac.Substring(0, 2)}:{mac.Substring(2, 2)}:{mac.Substring(4, 2)}:{mac.Substring(6, 2)}:{mac.Substring(8, 2)}:{mac.Substring(10, 2)}";
             }
-            catch { return "020000000000"; }
+            catch { return "02:00:00:00:00:00"; }
         }
     }
 }

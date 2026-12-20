@@ -1,0 +1,13 @@
+<linker>
+  <!-- Preserve HTTP/TLS and LibreMetaverse login/protocol types under IL2CPP stripping on Android -->
+  <assembly fullname="System.Net.Http" preserve="all"/>
+  <assembly fullname="System.Net.Http.WinHttpHandler" preserve="all"/>
+  <assembly fullname="LibreMetaverse" preserve="all"/>
+  <assembly fullname="LibreMetaverse.Types" preserve="all"/>
+  <assembly fullname="LibreMetaverse.StructuredData" preserve="all"/>
+  <assembly fullname="LibreMetaverse.Protocol" preserve="all"/>
+  <assembly fullname="LibreMetaverse.Transport" preserve="all"/>
+  <assembly fullname="LibreMetaverse.Assets" preserve="all"/>
+  <assembly fullname="LibreMetaverse.Imaging.Abstractions" preserve="all"/>
+  <assembly fullname="CoreJ2K" preserve="all"/>
+</linker>
