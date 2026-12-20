@@ -106,7 +106,7 @@ namespace SplatViewer.UI
             if (AboutViewer) AboutViewer.onClick.AddListener(() => Application.OpenURL("https://www.socialsplat.online/viewer/about"));
             if (Password) Password.contentType = InputField.ContentType.Password;
             SetStatus("");
-            RefreshLayout(true);
+            RefreshLayout(false);
         }
 
         void Update()
@@ -857,6 +857,8 @@ namespace SplatViewer.UI
                 SplatScreen.HideOverlay();
                 return;
             }
+            // Outside Android, SplatScreen.ShowOverlay opens the system browser; only do that on explicit nav clicks.
+            if (!SplatScreen.NativeAndroid && !navigate) return;
 
             Canvas.ForceUpdateCanvases();
             var corners = new Vector3[4];
