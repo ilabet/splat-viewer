@@ -47,9 +47,13 @@ namespace SplatViewer.World
         readonly Stack<GameObject> _avatarPool = new();
         readonly Dictionary<UUID, Texture2D> _texCache = new();
 
-        float _nextScan;
-        Material _primMat, _avatarMat, _groundMat;
-        Transform _root;
+        float _nextScan, _nextTerrain;
+        Material _primMat, _avatarMat, _groundMat, _waterMat;
+        Transform _root, _waterPlane;
+        Mesh _terrainMesh;
+        MeshCollider _terrainCol;
+        Texture2D _terrainTex;
+        const int TerrainGrid = 32; // 32x32 quads (8 m step) across the 256 m region
 
         // ---- screen furniture ----------------------------------------------------------------
         Text _where, _chatText;
@@ -69,7 +73,21 @@ namespace SplatViewer.World
             _avatarMat = new Material(urp) { name = "SL Avatar" };
             _avatarMat.color = new Color(0.55f, 0.6f, 0.72f);
             _groundMat = new Material(urp) { name = "SL Ground" };
-            _groundMat.color = new Color(0.32f, 0.4f, 0.28f);
+            _groundMat.color = Color.white;
+            _terrainTex = new Texture2D(TerrainGrid + 1, TerrainGrid + 1, TextureFormat.RGBA32, false)
+            {
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            _groundMat.mainTexture = _terrainTex;
+            _waterMat = new Material(urp) { name = "SL Water" };
+            _waterMat.color = new Color(0.08f, 0.36f, 0.56f, 0.72f);
+            if (_waterMat.HasProperty("_Surface")) _waterMat.SetFloat("_Surface", 1f);
+            if (_waterMat.HasProperty("_Blend")) _waterMat.SetFloat("_Blend", 0f);
+            if (_waterMat.HasProperty("_SrcBlend")) _waterMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (_waterMat.HasProperty("_DstBlend")) _waterMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if (_waterMat.HasProperty("_ZWrite")) _waterMat.SetInt("_ZWrite", 0);
+            _waterMat.renderQueue = 3000;
 
             BuildGround();
             BuildUi();
@@ -95,7 +113,7 @@ namespace SplatViewer.World
             _where = MakeLabel(canvas.transform, new Vector2(0, 1), new Vector2(12, -12), TextAnchor.UpperLeft, 30);
             _chatText = MakeLabel(canvas.transform, new Vector2(0, 0), new Vector2(12, 12), TextAnchor.LowerLeft, 26);
             _chatText.rectTransform.sizeDelta = new Vector2(900, 320);
-            _chatInput = MakeField(canvas.transform, new Vector2(0.5f, 0), new Vector2(0, 360), "say something…", OnSay);
+            _chatInput = MakeField(canvas.transform, new Vector2(0.5f, 0), new Vector2(0, 360), "say somethingâ€¦", OnSay);
             _tpInput = MakeField(canvas.transform, new Vector2(0.5f, 0), new Vector2(0, 430), "teleport: region/x/y/z", OnTeleport);
         }
 
@@ -166,6 +184,11 @@ namespace SplatViewer.World
             if (Session == null || !Session.Connected) return;
             TickMove();
             TickHud();
+            if (Time.time >= _nextTerrain)
+            {
+                _nextTerrain = Time.time + 2f;
+                UpdateTerrain();
+            }
             if (Time.time < _nextScan) return;
             _nextScan = Time.time + 1f;
 
@@ -191,18 +214,124 @@ namespace SplatViewer.World
             if (_chatText) _chatText.text = string.Join("\n", _chatLines);
         }
 
-        // The region floor: a 256 m quad under the sim, so the viewer never shows the void.
+        // The region floor: a 256 m heightmap mesh matching ToUnity (-X, Z, -Y) with MeshCollider
+        // for click-to-move, updated as terrain patches stream in from the simulator.
         void BuildGround()
         {
-            var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            go.name = "Region floor";
+            var go = new GameObject("Region terrain", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshCollider));
             go.transform.SetParent(_root, false);
-            go.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
-            go.transform.position = new Vector3(128f, 0f, 128f);
-            go.transform.localScale = new Vector3(256f, 256f, 1f);
-            var col = go.GetComponent<Collider>();
+            _terrainMesh = new Mesh { name = "SL Terrain" };
+            var verts = new Vector3[(TerrainGrid + 1) * (TerrainGrid + 1)];
+            var uvs = new Vector2[verts.Length];
+            var tris = new int[TerrainGrid * TerrainGrid * 6];
+            var step = 256f / TerrainGrid;
+            for (int gy = 0; gy <= TerrainGrid; gy++)
+            {
+                for (int gx = 0; gx <= TerrainGrid; gx++)
+                {
+                    var i = gy * (TerrainGrid + 1) + gx;
+                    var sx = gx * step;
+                    var sy = gy * step;
+                    verts[i] = ToUnity(new SlVector3(sx, sy, 20f));
+                    uvs[i] = new Vector2(gx / (float)TerrainGrid, gy / (float)TerrainGrid);
+                }
+            }
+            int t = 0;
+            for (int gy = 0; gy < TerrainGrid; gy++)
+            {
+                for (int gx = 0; gx < TerrainGrid; gx++)
+                {
+                    int a = gy * (TerrainGrid + 1) + gx;
+                    int b = a + 1;
+                    int c = a + (TerrainGrid + 1);
+                    int d = c + 1;
+                    tris[t++] = a; tris[t++] = d; tris[t++] = b;
+                    tris[t++] = a; tris[t++] = c; tris[t++] = d;
+                }
+            }
+            _terrainMesh.vertices = verts;
+            _terrainMesh.uv = uvs;
+            _terrainMesh.triangles = tris;
+            _terrainMesh.RecalculateNormals();
+            _terrainMesh.RecalculateBounds();
+            go.GetComponent<MeshFilter>().sharedMesh = _terrainMesh;
+            go.GetComponent<MeshRenderer>().sharedMaterial = _groundMat;
+            _terrainCol = go.GetComponent<MeshCollider>();
+            _terrainCol.sharedMesh = _terrainMesh;
+            PaintTerrain(verts, Session?.WaterHeight ?? 20f);
+
+            var water = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            water.name = "Region water";
+            water.transform.SetParent(_root, false);
+            var col = water.GetComponent<Collider>();
             if (col) Destroy(col);
-            go.GetComponent<Renderer>().sharedMaterial = _groundMat;
+            water.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            water.transform.localScale = new Vector3(256f, 256f, 1f);
+            water.transform.position = ToUnity(new SlVector3(128f, 128f, Session?.WaterHeight ?? 20f));
+            water.GetComponent<Renderer>().sharedMaterial = _waterMat;
+            _waterPlane = water.transform;
+        }
+
+        void PaintTerrain(Vector3[] verts, float waterH)
+        {
+            if (_terrainTex == null) return;
+            var sand = new Color(0.66f, 0.60f, 0.44f);
+            var grass = new Color(0.28f, 0.42f, 0.24f);
+            var rock = new Color(0.45f, 0.43f, 0.40f);
+            var snow = new Color(0.84f, 0.87f, 0.90f);
+            int stride = TerrainGrid + 1;
+            var cols = new Color[stride * stride];
+            for (int gy = 0; gy < stride; gy++)
+            {
+                for (int gx = 0; gx < stride; gx++)
+                {
+                    int i = gy * stride + gx;
+                    float rel = verts[i].y - waterH;
+                    Color c;
+                    if (rel < 2f) c = Color.Lerp(sand * 0.72f, sand, Mathf.Clamp01((rel + 4f) / 6f));
+                    else if (rel < 16f) c = Color.Lerp(sand, grass, Mathf.Clamp01((rel - 2f) / 5f));
+                    else if (rel < 34f) c = Color.Lerp(grass, rock, Mathf.Clamp01((rel - 16f) / 10f));
+                    else c = Color.Lerp(rock, snow, Mathf.Clamp01((rel - 34f) / 12f));
+                    cols[i] = c;
+                }
+            }
+            _terrainTex.SetPixels(cols);
+            _terrainTex.Apply(false, false);
+        }
+
+        void UpdateTerrain()
+        {
+            if (Session == null || _terrainMesh == null) return;
+            var verts = _terrainMesh.vertices;
+            var step = 256f / TerrainGrid;
+            var changed = false;
+            for (int gy = 0; gy <= TerrainGrid; gy++)
+            {
+                for (int gx = 0; gx <= TerrainGrid; gx++)
+                {
+                    var sx = Mathf.Clamp(Mathf.RoundToInt(gx * step), 0, 255);
+                    var sy = Mathf.Clamp(Mathf.RoundToInt(gy * step), 0, 255);
+                    if (!Session.TryTerrainHeight(sx, sy, out var h)) continue;
+                    var i = gy * (TerrainGrid + 1) + gx;
+                    if (Mathf.Abs(verts[i].y - h) > 0.05f)
+                    {
+                        verts[i].y = h;
+                        changed = true;
+                    }
+                }
+            }
+            if (_waterPlane != null)
+            {
+                var wp = _waterPlane.position;
+                var wh = Session.WaterHeight;
+                if (Mathf.Abs(wp.y - wh) > 0.05f) _waterPlane.position = new Vector3(wp.x, wh, wp.z);
+            }
+            if (!changed) return;
+            _terrainMesh.vertices = verts;
+            _terrainMesh.RecalculateNormals();
+            _terrainMesh.RecalculateBounds();
+            if (_terrainCol) _terrainCol.sharedMesh = _terrainMesh;
+            PaintTerrain(verts, Session.WaterHeight);
         }
 
         // Avatars are drawn by AvatarBodies from their real appearance; this view only records where
@@ -290,7 +419,28 @@ namespace SplatViewer.World
                 try
                 {
                     var face = faces.GetFace((byte)i);
-                    if (face != null && face.Valid) tex = face.TextureID;
+                    if (face != null && face.Valid)
+                    {
+                        tex = face.TextureID;
+                        var col = new Color(face.RGBA.R, face.RGBA.G, face.RGBA.B, face.RGBA.A);
+                        mats[i].color = col;
+                        if (col.a < 0.99f)
+                        {
+                            if (mats[i].HasProperty("_Surface")) mats[i].SetFloat("_Surface", 1f);
+                            if (mats[i].HasProperty("_SrcBlend")) mats[i].SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                            if (mats[i].HasProperty("_DstBlend")) mats[i].SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                            if (mats[i].HasProperty("_ZWrite")) mats[i].SetInt("_ZWrite", 0);
+                            mats[i].renderQueue = 3000;
+                        }
+                        if (face.Shiny != LibreMetaverse.Shininess.None && mats[i].HasProperty("_Smoothness"))
+                            mats[i].SetFloat("_Smoothness", (float)face.Shiny * 0.28f);
+                        if (face.Glow > 0.01f || face.Fullbright)
+                        {
+                            mats[i].EnableKeyword("_EMISSION");
+                            var strength = face.Fullbright ? Mathf.Max(0.85f, face.Glow * 2.5f) : face.Glow * 2.5f;
+                            mats[i].SetColor("_EmissionColor", new Color(col.r, col.g, col.b, 1f) * strength);
+                        }
+                    }
                 }
                 catch { }
                 if (tex != UUID.Zero) ApplyTexture(primId, tex, mats[i]);

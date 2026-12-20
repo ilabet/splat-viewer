@@ -22,6 +22,8 @@ namespace SplatViewer
 
         void Awake()
         {
+            Screen.sleepTimeout = SleepTimeout.NeverSleep;
+            Application.targetFrameRate = 60;
             _login = GetComponent<LoginScreen>();
             if (_login == null) _login = gameObject.AddComponent<LoginScreen>();
             _login.OnLoggedIn = OnLoggedIn;
@@ -31,17 +33,26 @@ namespace SplatViewer
         void OnLoggedIn(LoginResult result)
         {
             Debug.Log($"Social Splat Mobile: in world as {result.Avatar} in {result.RegionName}");
+            if (!string.IsNullOrEmpty(result.RegionName))
+                PlayerPrefs.SetString("splat.lastregion", result.RegionName);
             // Give the login screen a moment to show "In world as ..." before the world appears.
-            _ = EnterWorld();
+            _ = EnterWorld(result.RegionName);
         }
 
-        async Task EnterWorld()
+        async Task EnterWorld(string regionName)
         {
+            var region = !string.IsNullOrEmpty(regionName)
+                ? regionName
+                : PlayerPrefs.GetString("splat.lastregion", "the world");
+            LoadingScreen.Show("Entering " + region);
             await Task.Delay(600);
             var load = SceneManager.LoadSceneAsync(WorldBuildIndex);
-            if (load == null) { Debug.LogError($"Social Splat Mobile: {WorldScene} scene is not in the build."); return; }
-            load.completed += _ => WireWorld();
+            if (load == null) { LoadingScreen.Hide(); Debug.LogError($"Social Splat Mobile: {WorldScene} scene is not in the build."); return; }
+            load.completed += op => { WireWorld(); LoadingScreen.Progress(0.95f, "Rezzing your surroundings"); _ = HideWhenReady(); };
         }
+
+        // Keep the loading screen up briefly so initial terrain, textures, and avatars stream in behind it.
+        async Task HideWhenReady() { await Task.Delay(2500); LoadingScreen.Hide(); }
 
         // The World scene has the camera, the sun and the HUD; this hands it the live session.
         void WireWorld()
@@ -60,6 +71,11 @@ namespace SplatViewer
 
             var proxy = Object.FindAnyObjectByType<TextureProxy>();
             if (proxy == null) proxy = cam.gameObject.AddComponent<TextureProxy>();
+            proxy.Session = session;
+            var savedGw = !string.IsNullOrEmpty(session.Gateway)
+                ? session.Gateway
+                : PlayerPrefs.GetString("splat.gateway", "https://social-splat-mobile.up.railway.app");
+            if (!string.IsNullOrEmpty(savedGw)) proxy.Gateway = savedGw;
 
             var view = Object.FindAnyObjectByType<WorldView>();
             if (view == null) view = new GameObject("WorldView").AddComponent<WorldView>();
@@ -70,7 +86,7 @@ namespace SplatViewer
             // Lighting: key, fill, rim, sky gradient and a grade - the IMVU look on a phone.
             var light = Object.FindAnyObjectByType<ViewerLighting>();
             if (light == null) light = new GameObject("Lighting").AddComponent<ViewerLighting>();
-            light.Level = Quality.Medium;
+            light.Level = (Quality)Mathf.Clamp(PlayerPrefs.GetInt("splat.quality", (int)Quality.Medium), 0, 2);
 
             // The shape builder: real prim geometry, sculpts and mesh assets.
             var shapes = Object.FindAnyObjectByType<SplatViewer.World.ShapeBuilder>();
@@ -84,8 +100,6 @@ namespace SplatViewer
             var lod = Object.FindAnyObjectByType<SplatViewer.World.LodRings>();
             if (lod == null) lod = new GameObject("LOD").AddComponent<SplatViewer.World.LodRings>();
             lod.Viewer = cam;
-            var bodiesForLod = Object.FindAnyObjectByType<SplatViewer.Avatar.AvatarBodies>();
-            if (bodiesForLod != null) bodiesForLod.Rings = lod;
             if (worldView != null) worldView.Lod = lod;
 
             // Avatars with their real bakes and proportions.
@@ -94,6 +108,7 @@ namespace SplatViewer
             bodies.Session = session;
             bodies.Textures = proxy;
             bodies.Viewer = cam;
+            bodies.Rings = lod;
 
             // The shell: Aurora's shape on a phone - dock, top bar, sheets over the world.
             // The shell's Settings sheet changes the lighting level live.
@@ -140,8 +155,17 @@ namespace SplatViewer
             var rig = cam.GetComponent<ViewerInput>();
             if (rig == null) rig = cam.gameObject.AddComponent<ViewerInput>();
             rig.Heading = () => cam.transform.eulerAngles.y * Mathf.Deg2Rad;
+            rig.AvatarPosition = () => WorldView.ToUnity(session.Position);
             rig.Move = (heading, flying, running) => session.SendMovement(heading, flying, running);
             rig.Jump = () => session.Jump();
+            rig.FlyToggle = () => { rig.Flying = !rig.Flying; session.Fly(rig.Flying); };
+            rig.Sit = () => session.SitOrStand();
+            rig.Interact = () => session.TouchNearest();
+
+            // Spatial in-world audio & parcel music monitor.
+            var audio = Object.FindAnyObjectByType<WorldAudio>();
+            if (audio == null) audio = shell.gameObject.AddComponent<WorldAudio>();
+            audio.Session = session;
 
             // The touch controls live in the shell so they share its canvas and its sheet state.
             shell.BuildControls(rig);

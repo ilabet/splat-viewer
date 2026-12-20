@@ -27,7 +27,7 @@ using UUID = LibreMetaverse.UUID;
 
 namespace SplatViewer.UI
 {
-    public enum Sheet { None, People, Places, Inventory, Conversations, Search, Look, Settings }
+    public enum Sheet { None, People, Places, Inventory, Conversations, Search, Look, Settings, Splat }
 
     public sealed class AppShell : MonoBehaviour
     {
@@ -56,6 +56,8 @@ namespace SplatViewer.UI
         float _stripOffset, _stripTarget;
 
         Canvas _canvas;
+        RectTransform _safeRoot;
+        Rect _lastSafeArea;
         public Canvas CanvasRoot => _canvas;
         RectTransform _sheet, _sheetBody;
         Text _title, _where, _status;
@@ -69,6 +71,7 @@ namespace SplatViewer.UI
             (Sheet.Places,        "Places",  "\u25C9"),
             (Sheet.Conversations, "Chat",    "\u2709"),
             (Sheet.Inventory,     "Items",   "\u25A4"),
+            (Sheet.Splat,         "Splat",   "\u2726"),
             (Sheet.Look,          "Studio",  "\u2699"),
         };
 
@@ -91,9 +94,22 @@ namespace SplatViewer.UI
             }
         }
 
+        void OnDestroy()
+        {
+            SplatViewer.Avatar.AvatarTap.Tapped -= OpenPerson;
+            if (Session != null)
+            {
+                Session.Chat -= OnChat;
+                Session.Alert -= OnAlert;
+                Session.TeleportProgress -= OnTeleport;
+                Session.IMArrived -= OnImArrived;
+            }
+        }
+
         // ---- the frame ------------------------------------------------------------------------
         void BuildCanvas()
         {
+            if (_canvas != null && _safeRoot != null) return;
             var go = new GameObject("Shell", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             go.transform.SetParent(transform, false);
             _canvas = go.GetComponent<Canvas>();
@@ -109,6 +125,25 @@ namespace SplatViewer.UI
                                         typeof(UnityEngine.EventSystems.StandaloneInputModule));
                 es.transform.SetParent(transform, false);
             }
+
+            var safe = new GameObject("SafeArea", typeof(RectTransform));
+            safe.transform.SetParent(_canvas.transform, false);
+            _safeRoot = safe.GetComponent<RectTransform>();
+            _safeRoot.offsetMin = Vector2.zero;
+            _safeRoot.offsetMax = Vector2.zero;
+            ApplySafeArea();
+        }
+
+        void ApplySafeArea()
+        {
+            if (_safeRoot == null || Screen.width <= 0 || Screen.height <= 0) return;
+            var sa = Screen.safeArea;
+            if (sa == _lastSafeArea) return;
+            _lastSafeArea = sa;
+            _safeRoot.anchorMin = new Vector2(sa.x / Screen.width, sa.y / Screen.height);
+            _safeRoot.anchorMax = new Vector2((sa.x + sa.width) / Screen.width, (sa.y + sa.height) / Screen.height);
+            _safeRoot.offsetMin = Vector2.zero;
+            _safeRoot.offsetMax = Vector2.zero;
         }
 
         // The wordmark: SOCIAL in blush, SPLAT ! in lilac, on the brand grey. It is the app's one
@@ -136,7 +171,7 @@ namespace SplatViewer.UI
 
         void BuildTopBar()
         {
-            var bar = Panel(_canvas.transform, "Top bar", BarTint);
+            var bar = Panel(_safeRoot, "Top bar", BarTint);
             var rt = bar.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0f, 1f);
             rt.anchorMax = new Vector2(1f, 1f);
@@ -153,10 +188,32 @@ namespace SplatViewer.UI
 
             _status = Label(bar.transform, "status", "", Theme.Tiny, Dim, TextAnchor.MiddleRight);
             var sr = _status.rectTransform;
-            sr.anchorMin = new Vector2(0.62f, 0f);
+            sr.anchorMin = new Vector2(0.50f, 0f);
             sr.anchorMax = new Vector2(1f, 1f);
             sr.offsetMin = Vector2.zero;
-            sr.offsetMax = new Vector2(-28f, 0f);
+            sr.offsetMax = new Vector2(-232f, 0f);
+
+            var snap = TextButton(bar.transform, "Photo", () =>
+            {
+                var saved = PhotoGallery.Capture(Session?.RegionName);
+                if (!string.IsNullOrEmpty(saved))
+                {
+                    OnAlert("Photo saved to Gallery");
+                    if (_status) _status.text = "Photo saved";
+                }
+            }, Accent, 22, 96f);
+            var pr = snap.GetComponent<RectTransform>();
+            pr.anchorMin = pr.anchorMax = new Vector2(1f, 0.5f);
+            pr.pivot = new Vector2(1f, 0.5f);
+            pr.sizeDelta = new Vector2(96f, 84f);
+            pr.anchoredPosition = new Vector2(-126f, 0f);
+
+            var gear = TextButton(bar.transform, "\u2699", () => Toggle(Sheet.Settings), Ink, 36, 96f);
+            var gr = gear.GetComponent<RectTransform>();
+            gr.anchorMin = gr.anchorMax = new Vector2(1f, 0.5f);
+            gr.pivot = new Vector2(1f, 0.5f);
+            gr.sizeDelta = new Vector2(96f, 96f);
+            gr.anchoredPosition = new Vector2(-20f, 0f);
 
             // The bell: one place for everything the grid says.
             var bell = TextButton(bar.transform, "\u25CF Notices", () => Toggle(Sheet.Conversations), Accent);
@@ -180,9 +237,13 @@ namespace SplatViewer.UI
 
         public void BuildControls(SplatViewer.Input.ViewerInput rig)
         {
+            Face ??= Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf")
+                     ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
+            BuildCanvas();
             _rig = rig;
+            if (_rig != null) _rig.Layout = SplatViewer.Input.ControlLayout.Load();
             var baseGo = new GameObject("Stick", typeof(RectTransform), typeof(Image));
-            baseGo.transform.SetParent(_canvas.transform, false);
+            baseGo.transform.SetParent(_safeRoot, false);
             _stickBase = baseGo.GetComponent<RectTransform>();
             _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(0f, 0f);
             _stickBase.sizeDelta = new Vector2(320f, 320f);
@@ -206,9 +267,13 @@ namespace SplatViewer.UI
             PadButton("Jump", new Vector2(-230f, 430f), () => { _rig?.Jump?.Invoke(); }, 150f);
             PadButton("Fly", new Vector2(-230f, 600f), () =>
             {
-                _fly = !_fly;
-                Session?.Fly(_fly);
-                if (_rig != null) _rig.Flying = _fly;
+                if (_rig?.FlyToggle != null) _rig.FlyToggle();
+                else
+                {
+                    _fly = !_fly;
+                    Session?.Fly(_fly);
+                    if (_rig != null) _rig.Flying = _fly;
+                }
             }, 120f);
             PadButton("Run", new Vector2(-390f, 300f), () =>
             {
@@ -216,6 +281,32 @@ namespace SplatViewer.UI
                 if (_rig != null) _rig.RunHeld = _run;      // the toggle holds, the stick does not have to be pegged
             }, 110f);
             PadButton("Sit", new Vector2(-230f, 260f), () => Session?.SitOrStand(), 110f);
+            PadButton("Touch", new Vector2(-390f, 430f), () => Session?.TouchNearest(), 110f);
+            ApplyControlLayout();
+            SetControlsVisible(true);
+        }
+
+        void SetControlMode(SplatViewer.Input.ControlMode mode)
+        {
+            if (_rig == null) return;
+            _rig.Layout.Mode = mode;
+            _rig.Layout.Save();
+            ApplyControlLayout();
+            Refresh(true);
+        }
+
+        void ApplyControlLayout()
+        {
+            if (_rig == null || _stickBase == null) return;
+            var flip = _rig.Layout.FlipThumbstick;
+            var size = Mathf.Clamp(_rig.Layout.StickSize, 120f, 280f);
+            _stickBase.sizeDelta = new Vector2(size, size);
+            _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(flip ? 1f : 0f, 0f);
+            _stickBase.anchoredPosition = new Vector2(flip ? -230f : 230f, 400f);
+            _stickHome = _stickBase.anchoredPosition;
+            _stickBase.gameObject.SetActive(
+                _homeDismissed && _home == null && Open == Sheet.None &&
+                _rig.Layout.Mode != SplatViewer.Input.ControlMode.ClickToMove);
         }
 
         SplatViewer.Input.ViewerInput _rig;
@@ -228,7 +319,7 @@ namespace SplatViewer.UI
 
         void BuildChatBar()
         {
-            _chatBar = Panel(_canvas.transform, "say", new Color(0f, 0f, 0f, 0.42f));
+            _chatBar = Panel(_safeRoot, "say", new Color(0f, 0f, 0f, 0.42f));
             var rt = _chatBar.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0f, 0f);
             rt.anchorMax = new Vector2(1f, 0f);
@@ -286,7 +377,7 @@ namespace SplatViewer.UI
         void PadButton(string label, Vector2 at, Action click, float size)
         {
             var go = new GameObject("pad " + label, typeof(RectTransform), typeof(Image), typeof(Button));
-            go.transform.SetParent(_canvas.transform, false);
+            go.transform.SetParent(_safeRoot, false);
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = rt.anchorMax = new Vector2(1f, 0f);
             rt.sizeDelta = new Vector2(size, size);
@@ -305,20 +396,32 @@ namespace SplatViewer.UI
         void UpdateStick()
         {
             if (_stickBase == null || _rig == null) return;
-            if (Open != Sheet.None) { SetStick(Vector2.zero); return; }
+            if (Open != Sheet.None || !_homeDismissed || _home != null ||
+                _rig.Layout.Mode == SplatViewer.Input.ControlMode.ClickToMove)
+            {
+                _stickFinger = -1;
+                SetStick(Vector2.zero);
+                return;
+            }
 
+            var flip = _rig.Layout.FlipThumbstick;
             if (UnityEngine.Input.touchCount == 0) { _stickFinger = -1; SetStick(Vector2.zero); return; }
             for (int i = 0; i < UnityEngine.Input.touchCount; i++)
             {
                 var t = UnityEngine.Input.GetTouch(i);
-                var leftHalf = t.position.x < Screen.width * 0.45f && t.position.y < Screen.height * 0.55f;
-                if (t.phase == TouchPhase.Began && _stickFinger < 0 && leftHalf)
+                var inZone = (flip ? t.position.x > Screen.width * 0.55f : t.position.x < Screen.width * 0.45f)
+                             && t.position.y < Screen.height * 0.55f;
+                if (t.phase == TouchPhase.Began && _stickFinger < 0 && inZone)
                 {
                     _stickFinger = t.fingerId;
-                    var local = new Vector2(t.position.x / Screen.width, t.position.y / Screen.height);
+                    var sa = Screen.safeArea;
+                    var local = new Vector2(
+                        sa.width > 0f ? Mathf.Clamp01((t.position.x - sa.x) / sa.width) : t.position.x / Screen.width,
+                        sa.height > 0f ? Mathf.Clamp01((t.position.y - sa.y) / sa.height) : t.position.y / Screen.height);
                     _stickBase.anchorMin = _stickBase.anchorMax = local;
                     _stickBase.anchoredPosition = Vector2.zero;
-                    _stickBase.sizeDelta = new Vector2(320f, 320f);
+                    var size = Mathf.Clamp(_rig.Layout.StickSize, 120f, 280f);
+                    _stickBase.sizeDelta = new Vector2(size, size);
                 }
                 if (t.fingerId != _stickFinger) continue;
                 var delta = t.position - new Vector2(_stickBase.position.x, _stickBase.position.y);
@@ -329,7 +432,7 @@ namespace SplatViewer.UI
                 {
                     _stickFinger = -1;
                     SetStick(Vector2.zero);
-                    _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(0f, 0f);
+                    _stickBase.anchorMin = _stickBase.anchorMax = new Vector2(flip ? 1f : 0f, 0f);
                     _stickBase.anchoredPosition = _stickHome;
                 }
             }
@@ -340,8 +443,14 @@ namespace SplatViewer.UI
 
         void SetControlsVisible(bool on)
         {
-            foreach (var g in _controls) if (g) g.SetActive(on);
-            if (!on) SetStick(Vector2.zero);
+            var show = on && _homeDismissed && _home == null && Open == Sheet.None;
+            var hideStick = _rig != null && _rig.Layout.Mode == SplatViewer.Input.ControlMode.ClickToMove;
+            foreach (var g in _controls)
+            {
+                if (!g) continue;
+                g.SetActive(show && !(hideStick && _stickBase != null && g == _stickBase.gameObject));
+            }
+            if (!show) SetStick(Vector2.zero);
         }
 
         void SetStick(Vector2 v)
@@ -352,7 +461,7 @@ namespace SplatViewer.UI
 
         void BuildDock()
         {
-            _dock = Panel(_canvas.transform, "Dock", new Color(0f, 0f, 0f, 0.34f));
+            _dock = Panel(_safeRoot, "Dock", new Color(0f, 0f, 0f, 0.34f));
             var rt = _dock.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0f, 0f);
             rt.anchorMax = new Vector2(1f, 0f);
@@ -376,7 +485,7 @@ namespace SplatViewer.UI
 
         void BuildSheet()
         {
-            var go = Panel(_canvas.transform, "Sheet", SheetTint);
+            var go = Panel(_safeRoot, "Sheet", SheetTint);
             _sheet = go.GetComponent<RectTransform>();
             _sheet.anchorMin = new Vector2(0f, 0f);
             _sheet.anchorMax = new Vector2(1f, 1f);
@@ -399,18 +508,19 @@ namespace SplatViewer.UI
             cr.sizeDelta = new Vector2(96f, 96f);
             cr.anchoredPosition = new Vector2(-8f, -8f);
 
-            var body = new GameObject("body", typeof(RectTransform), typeof(ScrollRect));
+            var body = new GameObject("body", typeof(RectTransform), typeof(ScrollRect), typeof(RectMask2D));
             body.transform.SetParent(_sheet, false);
-            _sheetBody = body.GetComponent<RectTransform>();
-            _sheetBody.anchorMin = new Vector2(0f, 0f);
-            _sheetBody.anchorMax = new Vector2(1f, 1f);
-            _sheetBody.offsetMin = new Vector2(24f, 24f);
-            _sheetBody.offsetMax = new Vector2(-24f, -108f);
+            var bodyRt = body.GetComponent<RectTransform>();
+            bodyRt.anchorMin = new Vector2(0f, 0f);
+            bodyRt.anchorMax = new Vector2(1f, 1f);
+            bodyRt.offsetMin = new Vector2(24f, 24f);
+            bodyRt.offsetMax = new Vector2(-24f, -108f);
 
             var content = new GameObject("content", typeof(RectTransform), typeof(VerticalLayoutGroup),
                                          typeof(ContentSizeFitter));
             content.transform.SetParent(body.transform, false);
             var c = content.GetComponent<RectTransform>();
+            _sheetBody = c;
             c.anchorMin = new Vector2(0f, 1f);
             c.anchorMax = new Vector2(1f, 1f);
             c.pivot = new Vector2(0.5f, 1f);
@@ -424,6 +534,7 @@ namespace SplatViewer.UI
             content.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
             var scroll = body.GetComponent<ScrollRect>();
+            scroll.viewport = bodyRt;
             scroll.content = c;
             scroll.horizontal = false;
             scroll.vertical = true;
@@ -437,6 +548,7 @@ namespace SplatViewer.UI
         public void Toggle(Sheet sheet)
         {
             if (Open == sheet) { Close(); return; }
+            if (sheet != Sheet.Splat) SplatScreen.HideOverlay();
             Open = sheet;
             if (sheet == Sheet.Conversations) _badge = 0;
             if (sheet == Sheet.None) { Close(); return; }
@@ -451,6 +563,7 @@ namespace SplatViewer.UI
         public void Close()
         {
             Open = Sheet.None;
+            SplatScreen.HideOverlay();
             _sheet.gameObject.SetActive(false);
             _dock.SetActive(true);
             SetControlsVisible(true);
@@ -465,6 +578,7 @@ namespace SplatViewer.UI
 
         void Update()
         {
+            ApplySafeArea();
             if (UnityEngine.Input.GetKeyDown(KeyCode.Escape))
             {
                 if (Open != Sheet.None) Close();
@@ -492,28 +606,62 @@ namespace SplatViewer.UI
         public float OrbitDistance = 3.4f;
         Vector2 _lastTouch;
         bool _looking;
+        int _lookFinger = -1;
 
         void LookDrag()
         {
-            if (Open != Sheet.None || _home != null) return;
-            if (SplatViewer.Input.ViewerInput.Typing) { _looking = false; return; }
-            var down = UnityEngine.Input.touchCount > 0
-                ? new Vector2(UnityEngine.Input.GetTouch(0).position.x, UnityEngine.Input.GetTouch(0).position.y)
-                : (Vector2)(UnityEngine.Input.mousePosition);
-            var held = UnityEngine.Input.touchCount > 0
-                ? UnityEngine.Input.GetTouch(0).phase != TouchPhase.Ended
-                : UnityEngine.Input.GetMouseButton(0);
-            if (!held) { _looking = false; return; }
-            if (UnityEngine.EventSystems.EventSystem.current != null &&
-                UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject()) return;
-            if (!_looking) { _looking = true; _lastTouch = down; return; }
-            var d = down - _lastTouch;
-            _lastTouch = down;
-            OrbitYaw += d.x * 0.28f;
-            OrbitPitch = Mathf.Clamp(OrbitPitch - d.y * 0.22f, -12f, 62f);
+            if (Open != Sheet.None || _home != null) { _looking = false; _lookFinger = -1; return; }
+            if (SplatViewer.Input.ViewerInput.Typing) { _looking = false; _lookFinger = -1; return; }
+
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            if (UnityEngine.Input.touchCount > 0)
+            {
+                // Track an independent look finger so left-thumb movement and right-thumb orbit work together.
+                Touch active = default;
+                bool found = false;
+                for (int i = 0; i < UnityEngine.Input.touchCount; i++)
+                {
+                    var t = UnityEngine.Input.GetTouch(i);
+                    if (t.fingerId == _stickFinger) continue;
+                    if (_lookFinger >= 0 && t.fingerId == _lookFinger)
+                    {
+                        active = t;
+                        found = true;
+                        break;
+                    }
+                    if (_lookFinger < 0 && t.phase == TouchPhase.Began && (es == null || !es.IsPointerOverGameObject(t.fingerId)))
+                    {
+                        _lookFinger = t.fingerId;
+                        _lastTouch = t.position;
+                        _looking = true;
+                        return;
+                    }
+                }
+                if (!found || active.phase == TouchPhase.Ended || active.phase == TouchPhase.Canceled)
+                {
+                    _looking = false;
+                    _lookFinger = -1;
+                    return;
+                }
+                var d = active.position - _lastTouch;
+                _lastTouch = active.position;
+                OrbitYaw += d.x * 0.28f;
+                OrbitPitch = Mathf.Clamp(OrbitPitch - d.y * 0.22f, -12f, 62f);
+                return;
+            }
+
+            _lookFinger = -1;
+            if (!UnityEngine.Input.GetMouseButton(0)) { _looking = false; return; }
+            if (es != null && es.IsPointerOverGameObject()) return;
+            var pos = (Vector2)UnityEngine.Input.mousePosition;
+            if (!_looking) { _looking = true; _lastTouch = pos; return; }
+            var md = pos - _lastTouch;
+            _lastTouch = pos;
+            OrbitYaw += md.x * 0.28f;
+            OrbitPitch = Mathf.Clamp(OrbitPitch - md.y * 0.22f, -12f, 62f);
         }
 
-        // Third person: the camera keeps its distance and angle, the avatar moves underneath it.
+        // Third person: the camera keeps its distance and angle, pulling in when a wall or terrain is in the way.
         void FollowCamera()
         {
             if (FollowTarget == null) return;
@@ -522,7 +670,11 @@ namespace SplatViewer.UI
             var yaw = OrbitYaw * Mathf.Deg2Rad;
             var pitch = OrbitPitch * Mathf.Deg2Rad;
             var back = new Vector3(Mathf.Sin(yaw) * Mathf.Cos(pitch), Mathf.Sin(pitch), Mathf.Cos(yaw) * Mathf.Cos(pitch));
-            var want = feet + Vector3.up * 1.35f + back * OrbitDistance;
+            var focus = feet + Vector3.up * 1.35f;
+            var dist = OrbitDistance;
+            if (Physics.SphereCast(focus, 0.25f, back.normalized, out var hit, OrbitDistance, ~0, QueryTriggerInteraction.Ignore))
+                dist = Mathf.Clamp(hit.distance - 0.15f, 0.6f, OrbitDistance);
+            var want = focus + back * dist;
             FollowTarget.position = Vector3.Lerp(FollowTarget.position, want, 8f * Time.deltaTime);
             FollowTarget.rotation = Quaternion.LookRotation((feet + Vector3.up * 1.25f) - FollowTarget.position, Vector3.up);
         }
@@ -536,7 +688,8 @@ namespace SplatViewer.UI
         void BuildHome()
         {
             if (_homeDismissed) return;
-            _home = Panel(_canvas.transform, "Home", new Color(0f, 0f, 0f, 0f));
+            SetControlsVisible(false);
+            _home = Panel(_safeRoot, "Home", new Color(0f, 0f, 0f, 0f));
             var rt = _home.GetComponent<RectTransform>();
             rt.anchorMin = new Vector2(0f, 0f);
             rt.anchorMax = new Vector2(1f, 1f);
@@ -640,9 +793,10 @@ namespace SplatViewer.UI
 
             // The cards count what the grid actually reports: who is in the region with you, how many
             // landmarks you have, and what is unread. A card with nothing to say says so.
-            Card(strip.transform, "PEOPLE", PeopleCaption(), 1.6f, Sheet.People);
+            Card(strip.transform, "PEOPLE", PeopleCaption(), 1.4f, Sheet.People);
             Card(strip.transform, "PLACES", LandmarkCaption(), 1f, Sheet.Places);
-            Card(strip.transform, "CHAT", Center != null && Center.UnreadCount > 0 ? $"{Center.UnreadCount} new" : "Messages", 1.6f, Sheet.Conversations);
+            Card(strip.transform, "CHAT", Center != null && Center.UnreadCount > 0 ? $"{Center.UnreadCount} new" : "Messages", 1.4f, Sheet.Conversations);
+            Card(strip.transform, "SPLAT", "HUD & Coins", 1.2f, Sheet.Splat);
         }
 
         // One card: a tag ribbon on its corner, a picture area, a caption band. Tapping it opens the
@@ -839,7 +993,38 @@ namespace SplatViewer.UI
                 case Sheet.Search: BuildSearch(); break;
                 case Sheet.Look: Studio?.Open(); Close(); break;
                 case Sheet.Settings: BuildSettings(); break;
+                case Sheet.Splat: BuildSplat(); break;
             }
+        }
+
+        void BuildSplat()
+        {
+            var nav = Row("Social Splat HUD", "Coins, wallet, shop, news & life HUD");
+            TextButton(nav, "Back", () => SplatScreen.GoBackOverlay(), Dim, 24, 110f);
+            TextButton(nav, "HUD", () => OpenSplatPage("/hud-screen"), Accent, 24, 110f);
+            TextButton(nav, "Wallet", () => OpenSplatPage("/wallet"), Dim, 24, 130f);
+            TextButton(nav, "Shop", () => OpenSplatPage("/shop"), Dim, 24, 110f);
+            TextButton(nav, "News", () => OpenSplatPage("/news"), Dim, 24, 110f);
+            OpenSplatPage("/hud-screen");
+        }
+
+        void OpenSplatPage(string path)
+        {
+            var baseUrl = SplatScreen.DefaultSite + (path.StartsWith("/") ? path : "/" + path);
+            var url = baseUrl;
+            if (Session != null && Session.AgentId != UUID.Zero)
+            {
+                var sep = baseUrl.Contains("?") ? "&" : "?";
+                var name = System.Uri.EscapeDataString(Session.AgentName ?? "");
+                url = $"{baseUrl}{sep}sl_uuid={Session.AgentId}&sl_avatar={name}";
+            }
+            // Position native Android WebView inside the safe area below the sheet header & nav bar.
+            var sa = Screen.safeArea;
+            var safeTop = Screen.height - (sa.y + sa.height);
+            var top = Mathf.RoundToInt(safeTop + sa.height * 0.24f);
+            var h = Mathf.Max(200f, Screen.height - top - sa.y);
+            var rect = new Rect(sa.x, top, Mathf.Max(200f, sa.width), h);
+            SplatScreen.ShowOverlay(url, rect);
         }
 
         // ---- the sheets -------------------------------------------------------------------------
@@ -856,6 +1041,9 @@ namespace SplatViewer.UI
 
         void BuildPlaces()
         {
+            var pos = Session.Position;
+            var nearby = Session.Avatars().Count();
+            Row($"Map  ·  {Session.RegionName}", $"Position {pos.X:0}, {pos.Y:0}, {pos.Z:0}  ·  {nearby} nearby  ·  Water {Session.WaterHeight:0} m");
             var field = Input(_sheetBody, "Region / x / y / z", "");
             TextButton(_sheetBody, "Teleport", () =>
             {
@@ -1059,12 +1247,68 @@ namespace SplatViewer.UI
             Toggle("High quality textures", Session.HighQualityTextures, on => Session.HighQualityTextures = on);
 
             Section("Controls");
-            Toggle("Fly", false, on => Session.Fly(on));
+            var mode = _rig != null ? _rig.Layout.Mode : SplatViewer.Input.ControlMode.Hybrid;
+            var modeRow = Row("Movement mode", mode.ToString());
+            TextButton(modeRow, "Hybrid", () => SetControlMode(SplatViewer.Input.ControlMode.Hybrid),
+                mode == SplatViewer.Input.ControlMode.Hybrid ? Accent : Dim, 24, 150f);
+            TextButton(modeRow, "Stick", () => SetControlMode(SplatViewer.Input.ControlMode.Thumbstick),
+                mode == SplatViewer.Input.ControlMode.Thumbstick ? Accent : Dim, 24, 140f);
+            TextButton(modeRow, "Tap", () => SetControlMode(SplatViewer.Input.ControlMode.ClickToMove),
+                mode == SplatViewer.Input.ControlMode.ClickToMove ? Accent : Dim, 24, 120f);
+            if (_rig != null)
+            {
+                Toggle("Left-handed stick", _rig.Layout.FlipThumbstick, on =>
+                {
+                    _rig.Layout.FlipThumbstick = on;
+                    _rig.Layout.Save();
+                    ApplyControlLayout();
+                });
+                Slider(_sheetBody, "Stick size", Mathf.InverseLerp(120f, 280f, _rig.Layout.StickSize), v =>
+                {
+                    _rig.Layout.StickSize = Mathf.Lerp(120f, 280f, v);
+                    _rig.Layout.Save();
+                    ApplyControlLayout();
+                });
+            }
+            Toggle("Fly", _rig != null ? _rig.Flying : _fly, on =>
+            {
+                _fly = on;
+                if (_rig != null) _rig.Flying = on;
+                Session.Fly(on);
+            });
             TextButton(_sheetBody, "Stand up / stop animating", () => Session.StopAnimating(), Dim, 28, 0f);
+
+            Section("Performance & Audio");
+            var fps = PlayerPrefs.GetInt("splat.fps", 60);
+            var fpsRow = Row("Frame rate", fps == 30 ? "30 fps (battery saver)" : "60 fps (smooth)");
+            TextButton(fpsRow, "30", () => { PlayerPrefs.SetInt("splat.fps", 30); Application.targetFrameRate = 30; Refresh(true); }, fps == 30 ? Accent : Dim, 24, 100f);
+            TextButton(fpsRow, "60", () => { PlayerPrefs.SetInt("splat.fps", 60); Application.targetFrameRate = 60; Refresh(true); }, fps != 30 ? Accent : Dim, 24, 100f);
+            Toggle("Data saver (256 px textures)", SplatViewer.World.TextureProxy.DataSaver, on =>
+            {
+                SplatViewer.World.TextureProxy.DataSaver = on;
+            });
+            Toggle("Mute in-world audio", SplatViewer.World.WorldAudio.Muted, on =>
+            {
+                SplatViewer.World.WorldAudio.Muted = on;
+            });
+            if (!string.IsNullOrEmpty(Session.ParcelMusicUrl))
+                Row("Parcel music", Session.ParcelMusicUrl);
+            if (!string.IsNullOrEmpty(MusicPlayer.Link))
+            {
+                var musicRow = Row("Music player", "");
+                TextButton(musicRow, "Play", () => MusicPlayer.Play(), Accent, 24, 120f);
+                TextButton(musicRow, "Stop", () => MusicPlayer.Stop(), Dim, 24, 120f);
+            }
 
             Section("Account");
             Row(Session.AgentName ?? "Not signed in", Session.Gateway);
-            TextButton(_sheetBody, "Sign out", () => Session.Shutdown(), Dim, 28, 0f);
+            TextButton(_sheetBody, "Sign out / Reconnect", () =>
+            {
+                SplatScreen.HideOverlay();
+                MusicPlayer.Stop();
+                Session.Shutdown();
+                UnityEngine.SceneManagement.SceneManager.LoadScene(0);
+            }, Dim, 28, 0f);
 
             Section("About");
             Row("Social Splat Mobile", "A mobile client for Second Life.");
@@ -1084,6 +1328,7 @@ namespace SplatViewer.UI
         // Tapping a name in the world opens that person: message, follow, mute.
         public void OpenPerson(UUID id)
         {
+            SplatScreen.HideOverlay();
             _person = id;
             Open = Sheet.People;
             _sheet.gameObject.SetActive(true);
@@ -1270,7 +1515,39 @@ namespace SplatViewer.UI
             var go = new GameObject("slider", typeof(RectTransform), typeof(Slider), typeof(LayoutElement));
             go.transform.SetParent(parent, false);
             go.GetComponent<LayoutElement>().preferredHeight = 76f;
+
+            var track = Panel(go.transform, "track", new Color(1f, 1f, 1f, 0.16f));
+            track.GetComponent<Image>().raycastTarget = false;
+            var tr = track.GetComponent<RectTransform>();
+            tr.anchorMin = new Vector2(0f, 0.25f);
+            tr.anchorMax = new Vector2(1f, 0.25f);
+            tr.sizeDelta = new Vector2(0f, 12f);
+            tr.anchoredPosition = Vector2.zero;
+
+            var fillArea = new GameObject("fillArea", typeof(RectTransform));
+            fillArea.transform.SetParent(track.transform, false);
+            var far = fillArea.GetComponent<RectTransform>();
+            far.anchorMin = Vector2.zero; far.anchorMax = Vector2.one;
+            far.offsetMin = Vector2.zero; far.offsetMax = Vector2.zero;
+            var fill = Panel(fillArea.transform, "fill", Accent);
+            fill.GetComponent<Image>().raycastTarget = false;
+            var fr = fill.GetComponent<RectTransform>();
+            fr.anchorMin = Vector2.zero; fr.anchorMax = Vector2.one;
+            fr.offsetMin = Vector2.zero; fr.offsetMax = Vector2.zero;
+
+            var handleArea = new GameObject("handleArea", typeof(RectTransform));
+            handleArea.transform.SetParent(track.transform, false);
+            var har = handleArea.GetComponent<RectTransform>();
+            har.anchorMin = Vector2.zero; har.anchorMax = Vector2.one;
+            har.offsetMin = new Vector2(24f, 0f); har.offsetMax = new Vector2(-24f, 0f);
+            var handle = Panel(handleArea.transform, "handle", Ink);
+            var hr = handle.GetComponent<RectTransform>();
+            hr.sizeDelta = new Vector2(48f, 48f);
+
             var s = go.GetComponent<Slider>();
+            s.fillRect = fr;
+            s.handleRect = hr;
+            s.targetGraphic = handle.GetComponent<Image>();
             s.minValue = 0f; s.maxValue = 1f; s.value = value;
             s.onValueChanged.AddListener(v => changed(v));
             var caption = Label(go.transform, "caption", label, 24, Dim, TextAnchor.MiddleLeft);

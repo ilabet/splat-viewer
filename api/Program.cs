@@ -155,6 +155,8 @@ app.MapGet("/tex/formats", () => Results.Ok(new
 {
     container = "SPTX v1",
     formats = new[] { "astc", "astc6x6", "astc8x8", "etc2", "rgba" },
+    astcenc = AssetProxy.AstcAvailable,
+    jpeg2000 = true,
     sizes = new[] { 128, 256, 512, 1024 },
     rule = "downscale only; a smaller source is never upscaled",
     vram = new

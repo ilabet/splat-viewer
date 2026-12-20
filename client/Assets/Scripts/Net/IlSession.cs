@@ -38,6 +38,8 @@ namespace SplatViewer.Net
         public event Action<UUID, List<LibreMetaverse.Animation>> Animations;
         public event Action<Thread> IMArrived;
         public event Action FriendsChanged;
+        public event Action<UUID, Vector3, float> SoundTriggered;
+        public string ParcelMusicUrl { get; private set; } = "";
 
         public static IlSession Create() => new IlSession();
 
@@ -212,6 +214,7 @@ namespace SplatViewer.Net
         public void Configure(string channel, string version, string versionId)
         {
             _client ??= new GridClient();
+            _client.Settings.World.StoreLandPatches = true;
         }
 
         // Login: the ticket comes from the gateway (token_type/token); everything else is Linden Lab's.
@@ -220,6 +223,7 @@ namespace SplatViewer.Net
         {
             var r = new LoginResult { LoginServer = ticket.LoginUri };
             _client ??= new GridClient();
+            _client.Settings.World.StoreLandPatches = true;
 
             var p = _client.Network.DefaultLoginParams(first, last, password, Release.Channel, Release.Version);
             p.URI = ticket.LoginUri;
@@ -229,26 +233,31 @@ namespace SplatViewer.Net
             p.MAC = mac;                                   // the device's own MAC (Policy 2.c)
             p.UserAgent = $"SplatViewer/{Release.Version} ({Release.VersionId})";
             p.AgreeToTos = true;
-            // The token pair goes in the fields the login server actually reads. Options[] is only
-            // for extras; putting the token there is why a login would be refused.
-            p.Token = ticket.Token;
             p.ReadCritical = true;
-            if (!string.IsNullOrEmpty(ticket.TokenType))
-                p.Options.Add($"token_type={ticket.TokenType}");
 
             var done = new TaskCompletionSource<bool>();
+            var failMsg = "";
             void OnProgress(object _, LoginProgressEventArgs e)
             {
                 if (e.Status == LoginStatus.Success) done.TrySetResult(true);
-                else if (e.Status == LoginStatus.Failed) done.TrySetResult(false);
+                else if (e.Status == LoginStatus.Failed)
+                {
+                    failMsg = !string.IsNullOrEmpty(e.Message) ? e.Message : (e.FailReason ?? "");
+                    done.TrySetResult(false);
+                }
             }
             _client.Network.LoginProgress += OnProgress;
             try
             {
                 _client.Network.BeginLogin(p);
                 var finished = await Task.WhenAny(done.Task, Task.Delay(timeout));
-                r.Ok = finished == done.Task && done.Task.Result;
-                r.Message = _client.Network.LoginMessage ?? "";
+                var timedOut = finished != done.Task;
+                r.Ok = !timedOut && done.Task.Result;
+                r.Message = !string.IsNullOrEmpty(failMsg)
+                    ? failMsg
+                    : (!string.IsNullOrEmpty(_client.Network.LoginMessage)
+                        ? _client.Network.LoginMessage
+                        : (timedOut ? "Login timed out waiting for Second Life. Check your internet connection." : ""));
                 if (r.Ok)
                 {
                     r.Avatar = _client.Self.Name ?? (first + " " + last);
@@ -274,6 +283,22 @@ namespace SplatViewer.Net
             };
             _client.Self.AlertMessage += (_, e) => Alert?.Invoke(e.Message);
             _client.Self.TeleportProgress += (_, e) => TeleportProgress?.Invoke(e.Message);
+            _client.Sound.SoundTrigger += (_, e) => SoundTriggered?.Invoke(e.SoundID, e.Position, e.Gain);
+            _client.Parcels.ParcelProperties += (_, e) =>
+            {
+                if (e?.Parcel != null && !string.IsNullOrEmpty(e.Parcel.MusicURL))
+                    ParcelMusicUrl = e.Parcel.MusicURL;
+            };
+            _client.Network.SimChanged += (_, __) =>
+            {
+                var name = _client.Network.CurrentSim?.Name;
+                if (!string.IsNullOrEmpty(name)) Notice?.Invoke("Entered " + name);
+            };
+            _client.Network.Disconnected += (_, e) =>
+            {
+                var msg = string.IsNullOrEmpty(e.Message) ? "Connection lost — sign in again to reconnect." : "Disconnected: " + e.Message;
+                Alert?.Invoke(msg);
+            };
             _client.Objects.AvatarUpdate += (_, e) => AvatarAppeared?.Invoke(e.Avatar.ID);
             _client.Objects.KillObject += (_, e) => Removed(e.ObjectLocalID);
             _client.Avatars.AvatarAppearance += OnAppearance;
@@ -539,8 +564,36 @@ namespace SplatViewer.Net
         // ---- world ---------------------------------------------------------------------------
         public string RegionName => _client?.Network.CurrentSim?.Name ?? "";
         public ulong RegionHandle => _client?.Network.CurrentSim?.Handle ?? 0;
+        public float WaterHeight => _client?.Network.CurrentSim?.WaterHeight ?? 20f;
         public Vector3 Position => _client?.Self.SimPosition ?? Vector3.Zero;
         public UUID AgentId => _client?.Self.AgentID ?? UUID.Zero;
+
+        // Resolves the current simulator's GetTexture capability URL for an asset UUID.
+        public string TextureUrl(UUID assetId)
+        {
+            if (assetId == UUID.Zero) return null;
+            var cap = _client?.Network.CurrentSim?.Caps?.CapabilityURI("GetTexture");
+            if (cap == null) return null;
+            var baseStr = cap.ToString();
+            var sep = baseStr.Contains("?") ? "&" : "?";
+            return $"{baseStr}{sep}texture_id={assetId}";
+        }
+
+        // Samples the current simulator's terrain heightmap in metres (returns false if no patch yet).
+        public bool TryTerrainHeight(int x, int y, out float height)
+        {
+            height = 20f;
+            var sim = _client?.Network.CurrentSim;
+            if (sim?.Terrain == null) return false;
+            x = Math.Clamp(x, 0, 255);
+            y = Math.Clamp(y, 0, 255);
+            var patch = sim.Terrain[x / 16 + (y / 16) * 16];
+            if (patch?.Data == null) return false;
+            var idx = (x % 16) + (y % 16) * 16;
+            if (idx < 0 || idx >= patch.Data.Length) return false;
+            height = patch.Data[idx];
+            return true;
+        }
 
         // Every avatar the current sim has told us about: id, name, position.
         public IEnumerable<(UUID id, string name, Vector3 pos)> Avatars()
@@ -670,6 +723,35 @@ namespace SplatViewer.Net
                 if (best.HasValue && best.Value.Value != null) _client.Self.RequestSit(best.Value.Value.ID, Vector3.Zero);
             }
             catch { }
+        }
+
+        // Touch the nearest prim within reach (for doors, vendors, and in-world HUDs).
+        public void TouchNearest(float maxDistance = 12f)
+        {
+            try
+            {
+                var me = Position;
+                var sim = _client?.Network.CurrentSim;
+                if (sim == null) return;
+                Primitive best = null;
+                var bestDist = maxDistance;
+                foreach (var kv in sim.ObjectsPrimitives)
+                {
+                    var prim = kv.Value;
+                    if (prim == null) continue;
+                    var dist = (RegionPos(sim, prim) - me).Length();
+                    if (dist <= bestDist) { bestDist = dist; best = prim; }
+                }
+                if (best != null) _client.Self.Touch(best.LocalID);
+            }
+            catch { }
+        }
+
+        static Vector3 RegionPos(Simulator sim, Primitive p)
+        {
+            if (p.ParentID != 0 && sim.ObjectsPrimitives.TryGetValue(p.ParentID, out var parent) && parent != null)
+                return parent.Position + p.Position * parent.Rotation;
+            return p.Position;
         }
 
         public void Say(string text) => _client?.Self.Chat(text, 0, ChatType.Normal, false);

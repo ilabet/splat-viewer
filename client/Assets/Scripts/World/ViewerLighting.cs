@@ -27,6 +27,8 @@ namespace SplatViewer.World
         public Light Fill;
         public Light Rim;
         public float SlHours = 12f;
+        public bool AutoCycle = true;
+        float _nextCycle;
 
         public Color DaySun = new Color(1f, 0.95f, 0.86f);
         public Color DuskSun = new Color(1f, 0.68f, 0.45f);
@@ -39,10 +41,27 @@ namespace SplatViewer.World
 
         void Awake()
         {
+            if (PlayerPrefs.HasKey("splat.quality"))
+                Level = (Quality)Mathf.Clamp(PlayerPrefs.GetInt("splat.quality", (int)Quality.Medium), 0, 2);
             if (!Sun) Sun = MakeLight("Sun", LightType.Directional, 1.15f);
             if (!Fill) Fill = MakeLight("Fill", LightType.Directional, 0.35f);
             if (!Rim) Rim = MakeLight("Rim", LightType.Directional, 0.45f);
+            if (AutoCycle) SlHours = CurrentSlHours();
             Apply();
+        }
+
+        void Update()
+        {
+            if (!AutoCycle || Time.time < _nextCycle) return;
+            _nextCycle = Time.time + 10f;
+            SetWorldTime(CurrentSlHours());
+        }
+
+        // Second Life's default day cycle is 4 real hours (14,400 seconds) per 24 SL hours.
+        static float CurrentSlHours()
+        {
+            var secs = System.DateTimeOffset.UtcNow.ToUnixTimeSeconds() % 14400L;
+            return (secs / 14400f) * 24f;
         }
 
         Light MakeLight(string name, LightType type, float intensity)
@@ -65,6 +84,7 @@ namespace SplatViewer.World
         public void SetQuality(Quality q)
         {
             Level = q;
+            PlayerPrefs.SetInt("splat.quality", (int)q);
             Apply();
         }
 
