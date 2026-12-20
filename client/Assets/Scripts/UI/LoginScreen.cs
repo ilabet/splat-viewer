@@ -79,6 +79,9 @@ namespace SplatViewer.UI
         RectTransform _leftPane, _rightPane, _portraitTabs, _webSlot;
         RectTransform _settingsSheet, _settingsBody;
         RectTransform _gallerySheet, _galleryBody;
+        int _galleryPage;
+        Button _galleryPrevBtn, _galleryNextBtn;
+        Text _galleryPageLabel;
         RectTransform _lightbox;
         RawImage _lightboxImg;
         Texture2D _lightboxTex;
@@ -599,11 +602,32 @@ namespace SplatViewer.UI
             top.sizeDelta = new Vector2(0f, 84f);
             top.gameObject.AddComponent<Image>().color = SplatCard;
 
-            var title = MakeText(top, "Saved In-Game Photo Gallery", 30, FontStyle.Bold, SplatPink, TextAnchor.MiddleLeft);
+            var title = MakeText(top, "Saved In-Game Photo Gallery", 28, FontStyle.Bold, SplatPink, TextAnchor.MiddleLeft);
             title.rectTransform.anchorMin = new Vector2(0f, 0f);
-            title.rectTransform.anchorMax = new Vector2(0.75f, 1f);
+            title.rectTransform.anchorMax = new Vector2(0.50f, 1f);
             title.rectTransform.offsetMin = new Vector2(28f, 0f);
             title.rectTransform.offsetMax = Vector2.zero;
+
+            _galleryPrevBtn = PillBtn(top, "\u2190 Prev", SplatBar, Theme.Primary, () => { _galleryPage = Mathf.Max(0, _galleryPage - 1); PopulateGallery(); });
+            var pbr = _galleryPrevBtn.GetComponent<RectTransform>();
+            pbr.anchorMin = pbr.anchorMax = new Vector2(1f, 0.5f);
+            pbr.pivot = new Vector2(1f, 0.5f);
+            pbr.sizeDelta = new Vector2(110f, 48f);
+            pbr.anchoredPosition = new Vector2(-380f, 0f);
+
+            _galleryPageLabel = MakeText(top, "", 18, FontStyle.Bold, Theme.Secondary, TextAnchor.MiddleCenter);
+            var gpl = _galleryPageLabel.rectTransform;
+            gpl.anchorMin = gpl.anchorMax = new Vector2(1f, 0.5f);
+            gpl.pivot = new Vector2(1f, 0.5f);
+            gpl.sizeDelta = new Vector2(100f, 48f);
+            gpl.anchoredPosition = new Vector2(-272f, 0f);
+
+            _galleryNextBtn = PillBtn(top, "Next \u2192", SplatBar, Theme.Primary, () => { _galleryPage++; PopulateGallery(); });
+            var nbr = _galleryNextBtn.GetComponent<RectTransform>();
+            nbr.anchorMin = nbr.anchorMax = new Vector2(1f, 0.5f);
+            nbr.pivot = new Vector2(1f, 0.5f);
+            nbr.sizeDelta = new Vector2(110f, 48f);
+            nbr.anchoredPosition = new Vector2(-158f, 0f);
 
             var closeBtn = PillBtn(top, "Done", SplatBlush, PillInk, () => CloseModals(true));
             var cbr = closeBtn.GetComponent<RectTransform>();
@@ -701,6 +725,10 @@ namespace SplatViewer.UI
             var files = PhotoGallery.ListNewestFirst();
             if (files.Count == 0)
             {
+                _galleryPage = 0;
+                if (_galleryPrevBtn) _galleryPrevBtn.gameObject.SetActive(false);
+                if (_galleryNextBtn) _galleryNextBtn.gameObject.SetActive(false);
+                if (_galleryPageLabel) _galleryPageLabel.text = "";
                 var empty = MakeRect(_galleryBody, "Empty");
                 empty.gameObject.AddComponent<Image>().color = SplatCard;
                 var msg = MakeText(empty, "No saved photos yet.\n\nTap Photo in-world to snap pictures into your Gallery.", 20, FontStyle.Normal, Theme.Secondary, TextAnchor.MiddleCenter);
@@ -708,9 +736,17 @@ namespace SplatViewer.UI
                 return;
             }
 
-            const int MaxGalleryThumbs = 24;
-            int shown = Mathf.Min(files.Count, MaxGalleryThumbs);
-            for (int idx = 0; idx < shown; idx++)
+            const int PageSize = 24;
+            int totalPages = Mathf.Max(1, (files.Count + PageSize - 1) / PageSize);
+            _galleryPage = Mathf.Clamp(_galleryPage, 0, totalPages - 1);
+            int start = _galleryPage * PageSize;
+            int end = Mathf.Min(files.Count, start + PageSize);
+
+            if (_galleryPrevBtn) _galleryPrevBtn.gameObject.SetActive(totalPages > 1 && _galleryPage > 0);
+            if (_galleryNextBtn) _galleryNextBtn.gameObject.SetActive(totalPages > 1 && _galleryPage < totalPages - 1);
+            if (_galleryPageLabel) _galleryPageLabel.text = totalPages > 1 ? $"{_galleryPage + 1} / {totalPages}" : "";
+
+            for (int idx = start; idx < end; idx++)
             {
                 var path = files[idx];
                 var tex = PhotoGallery.LoadThumbnail(path, 360, 240);
