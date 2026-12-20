@@ -231,7 +231,7 @@ namespace SplatViewer.Net
             p.AgreeToTos = true;
             // The token pair goes in the fields the login server actually reads. Options[] is only
             // for extras; putting the token there is why a login would be refused.
-            p.Token = ticket.Token;
+            if (!string.IsNullOrEmpty(ticket.Token)) p.Token = ticket.Token;   // no gateway token: log in directly
             p.ReadCritical = true;
             if (!string.IsNullOrEmpty(ticket.TokenType))
                 p.Options.Add($"token_type={ticket.TokenType}");
@@ -256,6 +256,11 @@ namespace SplatViewer.Net
                     r.RegionName = _client.Network.CurrentSim?.Name ?? "";
                     Listen();
                 }
+            }
+            catch (Exception e)
+            {
+                r.Ok = false;
+                r.Message = "Could not reach " + ticket.LoginUri + ": " + e.Message;
             }
             finally
             {

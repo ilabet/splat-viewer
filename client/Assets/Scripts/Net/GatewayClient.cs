@@ -18,7 +18,7 @@ namespace SplatViewer.Net
 
     public sealed class GatewayClient
     {
-        static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
         readonly string _base;
         readonly string _device;
 
@@ -38,7 +38,7 @@ namespace SplatViewer.Net
                 return new Ticket
                 {
                     Token = "",
-                    TokenType = grid,
+                    TokenType = "",
                     LoginUri = grid == "aditi"
                         ? "https://login.aditi.lindenlab.com/cgi-bin/login.cgi"
                         : "https://login.agni.lindenlab.com/cgi-bin/login.cgi",
