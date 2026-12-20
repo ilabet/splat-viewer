@@ -86,7 +86,7 @@ namespace SplatViewer
             // Lighting: key, fill, rim, sky gradient and a grade - the IMVU look on a phone.
             var light = Object.FindAnyObjectByType<ViewerLighting>();
             if (light == null) light = new GameObject("Lighting").AddComponent<ViewerLighting>();
-            light.Level = Quality.Medium;
+            light.Level = (Quality)Mathf.Clamp(PlayerPrefs.GetInt("splat.quality", (int)Quality.Medium), 0, 2);
 
             // The shape builder: real prim geometry, sculpts and mesh assets.
             var shapes = Object.FindAnyObjectByType<SplatViewer.World.ShapeBuilder>();
