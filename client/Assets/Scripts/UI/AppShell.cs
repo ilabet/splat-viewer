@@ -70,6 +70,7 @@ namespace SplatViewer.UI
             (Sheet.Conversations, "Chat",    "\u2709"),
             (Sheet.Inventory,     "Items",   "\u25A4"),
             (Sheet.Look,          "Studio",  "\u2699"),
+            (Sheet.Settings,      "Settings","\u2630"),
         };
 
         void Start()
@@ -80,7 +81,8 @@ namespace SplatViewer.UI
             BuildTopBar();
             BuildDock();
             BuildSheet();
-            BuildHome();
+            _homeDismissed = true;      // no home screen: you land straight in the world
+            AskToLinkProfile();
             if (Session != null)
             {
                 Session.Chat += OnChat;
@@ -101,7 +103,7 @@ namespace SplatViewer.UI
             _canvas.sortingOrder = 100;
             var scaler = go.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1080f, 2400f);
+            scaler.referenceResolution = new Vector2(2400f, 1080f);
             scaler.matchWidthOrHeight = 0.5f;
             if (FindAnyObjectByType<UnityEngine.EventSystems.EventSystem>() == null)
             {
@@ -468,7 +470,6 @@ namespace SplatViewer.UI
             if (UnityEngine.Input.GetKeyDown(KeyCode.Escape))
             {
                 if (Open != Sheet.None) Close();
-                else if (_home == null) { _homeDismissed = false; BuildHome(); }
             }
             UpdateStick();
             LookDrag();
@@ -1046,6 +1047,18 @@ namespace SplatViewer.UI
 
         void BuildSettings()
         {
+            Section("Link Social Splat Profile");
+            if (ProfileLinked)
+            {
+                var r = Row(LinkedName, "Linked Social Splat profile");
+                TextButton(r, "Unlink", () => { SetLinked(false); Refresh(true); }, Dim, 26, 180f);
+            }
+            else
+            {
+                Row("Not linked", "Link this avatar to your Social Splat profile.");
+                TextButton(_sheetBody, "Link profile", () => { SetLinked(true); Refresh(true); }, Accent, 28, 0f);
+            }
+
             Section("Look");
             var look = Row("Viewer style", Preset != null ? Preset.Current.ToString().Replace("One", "1").Replace("Two", "2") : "Preset 1");
             TextButton(look, "Preset 1", () => { Preset?.Set(SplatViewer.World.Preset.One); Refresh(true); }, Accent, 26, 180f);
@@ -1069,6 +1082,51 @@ namespace SplatViewer.UI
             Section("About");
             Row("Social Splat Mobile", "A mobile client for Second Life.");
             Row("Not provided or supported by Linden Lab", "");
+        }
+
+        // ---- Social Splat profile link ---------------------------------------------------------
+        // After login the app asks once per session whether to link this avatar's Social Splat
+        // profile. Yes puts the profile in Settings > Link Social Splat Profile.
+        string LinkKey => "splat.linked." + (Session?.AgentName ?? "");
+        string LinkedName => Session?.AgentName ?? "You";
+        bool ProfileLinked => Session != null && PlayerPrefs.GetInt(LinkKey, 0) == 1;
+        GameObject _linkPrompt;
+
+        void SetLinked(bool on)
+        {
+            PlayerPrefs.SetInt(LinkKey, on ? 1 : 0);
+            PlayerPrefs.Save();
+        }
+
+        void AskToLinkProfile()
+        {
+            if (Session == null || ProfileLinked) return;
+            _linkPrompt = Panel(_canvas.transform, "LinkPrompt", new Color(0f, 0f, 0f, 0.6f));
+            var full = _linkPrompt.GetComponent<RectTransform>();
+            full.anchorMin = Vector2.zero; full.anchorMax = Vector2.one;
+            full.offsetMin = full.offsetMax = Vector2.zero;
+            var card = Panel(_linkPrompt.transform, "card", SheetTint);
+            var cr = card.GetComponent<RectTransform>();
+            cr.anchorMin = cr.anchorMax = new Vector2(0.5f, 0.5f);
+            cr.sizeDelta = new Vector2(1000f, 520f);
+            var t = Label(card.transform, "t", "Link your Social Splat profile?", Theme.Title, Ink, TextAnchor.MiddleCenter);
+            var tr = t.rectTransform;
+            tr.anchorMin = new Vector2(0f, 0.5f); tr.anchorMax = new Vector2(1f, 1f);
+            tr.offsetMin = new Vector2(30f, 0f); tr.offsetMax = new Vector2(-30f, -20f);
+            var yes = TextButton(card.transform, "Yes", () => { SetLinked(true); CloseLinkPrompt(); }, Accent, Theme.Body);
+            var yr = yes.GetComponent<RectTransform>();
+            yr.anchorMin = new Vector2(0.05f, 0.08f); yr.anchorMax = new Vector2(0.48f, 0.38f);
+            yr.offsetMin = yr.offsetMax = Vector2.zero;
+            var no = TextButton(card.transform, "Not now", CloseLinkPrompt, Dim, Theme.Body);
+            var nr = no.GetComponent<RectTransform>();
+            nr.anchorMin = new Vector2(0.52f, 0.08f); nr.anchorMax = new Vector2(0.95f, 0.38f);
+            nr.offsetMin = nr.offsetMax = Vector2.zero;
+        }
+
+        void CloseLinkPrompt()
+        {
+            if (_linkPrompt) Destroy(_linkPrompt);
+            _linkPrompt = null;
         }
 
         // ---- small builders ---------------------------------------------------------------------

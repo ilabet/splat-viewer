@@ -189,7 +189,7 @@ namespace SplatViewer.UI
             _canvas.sortingOrder = 120;
             var sc = go.GetComponent<CanvasScaler>();
             sc.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            sc.referenceResolution = new Vector2(1080f, 2400f);
+            sc.referenceResolution = new Vector2(2400f, 1080f);
             sc.matchWidthOrHeight = 0.5f;
 
             var panel = new GameObject("panel", typeof(RectTransform), typeof(Image));

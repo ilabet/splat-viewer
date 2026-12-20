@@ -28,7 +28,25 @@ namespace SplatViewer.Net
             _device = device;
         }
 
+        // The gateway is a convenience. If it cannot be reached the login goes straight to
+        // Linden Lab instead of failing with a request error.
         public async Task<Ticket> Ticket(string grid)
+        {
+            try { return await TicketFromGateway(grid); }
+            catch (Exception)
+            {
+                return new Ticket
+                {
+                    Token = "",
+                    TokenType = grid,
+                    LoginUri = grid == "aditi"
+                        ? "https://login.aditi.lindenlab.com/cgi-bin/login.cgi"
+                        : "https://login.agni.lindenlab.com/cgi-bin/login.cgi",
+                };
+            }
+        }
+
+        async Task<Ticket> TicketFromGateway(string grid)
         {
             var req = new HttpRequestMessage(HttpMethod.Post, $"{_base}/login/ticket?grid={grid}");
             req.Headers.Add("X-Device", _device);

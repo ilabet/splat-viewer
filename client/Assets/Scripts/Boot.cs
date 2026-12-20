@@ -22,6 +22,13 @@ namespace SplatViewer
 
         void Awake()
         {
+            // Landscape only, either side, never portrait.
+            Screen.autorotateToPortrait = false;
+            Screen.autorotateToPortraitUpsideDown = false;
+            Screen.autorotateToLandscapeLeft = true;
+            Screen.autorotateToLandscapeRight = true;
+            Screen.orientation = ScreenOrientation.AutoRotation;
+            Screen.sleepTimeout = SleepTimeout.NeverSleep;
             _login = GetComponent<LoginScreen>();
             if (_login == null) _login = gameObject.AddComponent<LoginScreen>();
             _login.OnLoggedIn = OnLoggedIn;
