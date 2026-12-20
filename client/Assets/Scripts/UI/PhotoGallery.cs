@@ -30,9 +30,13 @@ namespace SplatViewer.UI
                     : string.Concat(regionName.Trim().Split(Path.GetInvalidFileNameChars()));
                 if (safe.Length > 24) safe = safe.Substring(0, 24);
                 var name = $"splat_{DateTime.Now:yyyyMMdd_HHmmss}_{safe}.png";
-                var path = Path.Combine(Folder, name);
-                ScreenCapture.CaptureScreenshot(path);
-                return path;
+                var fullPath = Path.Combine(Folder, name);
+                // On Android, ScreenCapture.CaptureScreenshot prepends Application.persistentDataPath.
+                var captureArg = Application.platform == RuntimePlatform.Android
+                    ? Path.Combine("gallery", name)
+                    : fullPath;
+                ScreenCapture.CaptureScreenshot(captureArg);
+                return fullPath;
             }
             catch { return null; }
         }
