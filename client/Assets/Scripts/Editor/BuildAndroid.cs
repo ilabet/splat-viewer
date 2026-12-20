@@ -24,10 +24,12 @@ namespace SplatViewer.Editor
         public static void Build() => Run(false);
 
         [MenuItem("Splat Viewer/Build Android AAB")]
+        public static void BuildAab() => Run(true);
+
         public static void Run(bool appBundle)
         {
             EnsureViewerIdentity();
-            ConfigurePlayer();
+            ConfigurePlayer(appBundle);
 
             var dir = Path.Combine(Directory.GetCurrentDirectory(), "Build", "Android");
             Directory.CreateDirectory(dir);
@@ -72,7 +74,7 @@ namespace SplatViewer.Editor
             Debug.Log($"Viewer identifier for this release: {id}");
         }
 
-        static void ConfigurePlayer()
+        static void ConfigurePlayer(bool appBundle)
         {
             PlayerSettings.companyName = "Social Splat";
             PlayerSettings.productName = "Splat Viewer";
@@ -102,8 +104,28 @@ namespace SplatViewer.Editor
                 UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3,
             });
             PlayerSettings.colorSpace = ColorSpace.Linear;
-            EditorUserBuildSettings.buildAppBundle = false;
-            Debug.Log("Splat Viewer: Android player configured (IL2CPP/ARM64, Vulkan+GLES3, Linear).");
+            EditorUserBuildSettings.buildAppBundle = appBundle;
+
+            // Optional Play Store release signing via CI/local environment variables (never committed).
+            var keystore = Environment.GetEnvironmentVariable("ANDROID_KEYSTORE_PATH");
+            var storePass = Environment.GetEnvironmentVariable("ANDROID_KEYSTORE_PASS");
+            var alias = Environment.GetEnvironmentVariable("ANDROID_KEYALIAS_NAME");
+            var aliasPass = Environment.GetEnvironmentVariable("ANDROID_KEYALIAS_PASS");
+            if (!string.IsNullOrEmpty(keystore) && File.Exists(keystore) &&
+                !string.IsNullOrEmpty(storePass) && !string.IsNullOrEmpty(alias) && !string.IsNullOrEmpty(aliasPass))
+            {
+                PlayerSettings.Android.useCustomKeystore = true;
+                PlayerSettings.Android.keystoreName = keystore;
+                PlayerSettings.Android.keystorePass = storePass;
+                PlayerSettings.Android.keyaliasName = alias;
+                PlayerSettings.Android.keyaliasPass = aliasPass;
+                Debug.Log($"Splat Viewer: release keystore signing enabled ({alias}).");
+            }
+            else
+            {
+                PlayerSettings.Android.useCustomKeystore = false;
+            }
+            Debug.Log($"Splat Viewer: Android player configured (IL2CPP/ARM64, Vulkan+GLES3, Linear, AAB={appBundle}).");
         }
     }
 }

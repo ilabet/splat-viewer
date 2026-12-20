@@ -983,7 +983,14 @@ namespace SplatViewer.UI
 
         void OpenSplatPage(string path)
         {
-            var url = SplatScreen.DefaultSite + (path.StartsWith("/") ? path : "/" + path);
+            var baseUrl = SplatScreen.DefaultSite + (path.StartsWith("/") ? path : "/" + path);
+            var url = baseUrl;
+            if (Session != null && Session.AgentId != UUID.Zero)
+            {
+                var sep = baseUrl.Contains("?") ? "&" : "?";
+                var name = System.Uri.EscapeDataString(Session.AgentName ?? "");
+                url = $"{baseUrl}{sep}sl_uuid={Session.AgentId}&sl_avatar={name}";
+            }
             // Position native Android WebView inside the safe area below the sheet header & nav bar.
             var sa = Screen.safeArea;
             var safeTop = Screen.height - (sa.y + sa.height);
@@ -1268,7 +1275,13 @@ namespace SplatViewer.UI
 
             Section("Account");
             Row(Session.AgentName ?? "Not signed in", Session.Gateway);
-            TextButton(_sheetBody, "Sign out", () => Session.Shutdown(), Dim, 28, 0f);
+            TextButton(_sheetBody, "Sign out / Reconnect", () =>
+            {
+                SplatScreen.HideOverlay();
+                MusicPlayer.Stop();
+                Session.Shutdown();
+                UnityEngine.SceneManagement.SceneManager.LoadScene(0);
+            }, Dim, 28, 0f);
 
             Section("About");
             Row("Social Splat Mobile", "A mobile client for Second Life.");

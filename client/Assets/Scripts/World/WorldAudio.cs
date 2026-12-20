@@ -1,15 +1,26 @@
 // Social Splat Mobile - spatial in-world audio & parcel music stream state.
 //
-// Listens for LibreMetaverse SoundTrigger events (distance-attenuated 3D audio sources) and
-// parcel music URLs, with a persisted mobile mute switch (splat.mute).
+// Listens for LibreMetaverse SoundTrigger events, downloads OGG sound assets once per UUID
+// into a local temp cache, and plays them via pooled 3D AudioSources with distance rolloff.
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using LibreMetaverse;
 using SplatViewer.Net;
 using UnityEngine;
+using UnityEngine.Networking;
+using Vector3 = UnityEngine.Vector3;
 
 namespace SplatViewer.World
 {
     public sealed class WorldAudio : MonoBehaviour
     {
         public IlSession Session;
+        public int PoolSize = 8;
+        public float MaxDistance = 35f;
 
         public static bool Muted
         {
@@ -21,9 +32,36 @@ namespace SplatViewer.World
             }
         }
 
+        readonly ConcurrentQueue<(UUID id, Vector3 pos, float gain)> _pending = new();
+        readonly ConcurrentQueue<(UUID id, string path, Vector3 pos, float gain)> _readyFiles = new();
+        readonly Dictionary<UUID, AudioClip> _clips = new();
+        readonly HashSet<UUID> _fetching = new();
+        readonly List<AudioSource> _pool = new();
+        int _cursor;
+        string _cacheDir;
+
         void Awake()
         {
             AudioListener.volume = Muted ? 0f : 1f;
+            try
+            {
+                _cacheDir = Path.Combine(Application.temporaryCachePath, "slsounds");
+                Directory.CreateDirectory(_cacheDir);
+            }
+            catch { _cacheDir = null; }
+
+            for (int i = 0; i < PoolSize; i++)
+            {
+                var go = new GameObject("SL Audio " + i);
+                go.transform.SetParent(transform, false);
+                var src = go.AddComponent<AudioSource>();
+                src.spatialBlend = 1f;
+                src.rolloffMode = AudioRolloffMode.Logarithmic;
+                src.minDistance = 2f;
+                src.maxDistance = MaxDistance;
+                src.playOnAwake = false;
+                _pool.Add(src);
+            }
         }
 
         void Start()
@@ -37,13 +75,77 @@ namespace SplatViewer.World
             if (Session != null) Session.SoundTriggered -= OnSound;
         }
 
-        void OnSound(LibreMetaverse.UUID soundId, LibreMetaverse.Vector3 slPos, float gain)
+        void OnSound(UUID soundId, LibreMetaverse.Vector3 slPos, float gain)
         {
-            if (Muted || gain <= 0.01f) return;
-            // Positional audio hook: spatial AudioSource positioned in Unity world space so
-            // decoded OGG sound assets play with true distance rolloff.
-            var pos = WorldView.ToUnity(slPos);
-            if (Camera.main != null && Vector3.Distance(Camera.main.transform.position, pos) > 40f) return;
+            if (Muted || soundId == UUID.Zero || gain <= 0.01f) return;
+            _pending.Enqueue((soundId, WorldView.ToUnity(slPos), Mathf.Clamp01(gain)));
+        }
+
+        void Update()
+        {
+            if (Muted)
+            {
+                while (_pending.TryDequeue(out _)) { }
+                while (_readyFiles.TryDequeue(out _)) { }
+                return;
+            }
+            while (_readyFiles.TryDequeue(out var file))
+                _ = LoadAndPlay(file.id, file.path, file.pos, file.gain);
+            while (_pending.TryDequeue(out var req))
+            {
+                if (Camera.main != null && Vector3.Distance(Camera.main.transform.position, req.pos) > MaxDistance)
+                    continue;
+                if (_clips.TryGetValue(req.id, out var clip))
+                {
+                    if (clip != null) PlayAt(clip, req.pos, req.gain);
+                    continue;
+                }
+                if (_fetching.Add(req.id))
+                    FetchSound(req.id, req.pos, req.gain);
+            }
+        }
+
+        void FetchSound(UUID soundId, Vector3 pos, float gain)
+        {
+            var raw = Session?.Raw;
+            if (raw == null || string.IsNullOrEmpty(_cacheDir)) return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var asset = await raw.Assets.RequestAssetAsync(soundId, AssetType.Sound, false, CancellationToken.None);
+                    if (asset?.AssetData == null || asset.AssetData.Length == 0) return;
+                    var path = Path.Combine(_cacheDir, soundId + ".ogg");
+                    File.WriteAllBytes(path, asset.AssetData);
+                    _readyFiles.Enqueue((soundId, path, pos, gain));
+                }
+                catch { }
+            });
+        }
+
+        async System.Threading.Tasks.Task LoadAndPlay(UUID soundId, string path, Vector3 pos, float gain)
+        {
+            try
+            {
+                using var req = UnityWebRequestMultimedia.GetAudioClip("file://" + path, AudioType.OGGVORBIS);
+                var op = req.SendWebRequest();
+                while (!op.isDone) await System.Threading.Tasks.Task.Yield();
+                if (req.result != UnityWebRequest.Result.Success) return;
+                var clip = DownloadHandlerAudioClip.GetContent(req);
+                if (clip == null) return;
+                _clips[soundId] = clip;
+                if (!Muted) PlayAt(clip, pos, gain);
+            }
+            catch { }
+        }
+
+        void PlayAt(AudioClip clip, Vector3 pos, float gain)
+        {
+            if (_pool.Count == 0) return;
+            var src = _pool[_cursor++ % _pool.Count];
+            src.transform.position = pos;
+            src.volume = gain;
+            src.PlayOneShot(clip);
         }
     }
 }
