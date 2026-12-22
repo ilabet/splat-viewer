@@ -214,16 +214,22 @@ namespace SplatViewer.Net
         public void Configure(string channel, string version, string versionId)
         {
             _client ??= new GridClient();
+            // Mobile fast-connect: stay on the current simulator instead of handshaking 4-8 neighbor
+            // sims at login, and keep land patches enabled for region terrain heightmaps.
             _client.Settings.World.StoreLandPatches = true;
+            _client.Settings.Timing.LoginTimeout = 25000;
+            _client.Settings.Timing.CapsTimeout = 15000;
         }
 
-        // Login: the ticket comes from the gateway (token_type/token); everything else is Linden Lab's.
+        // Login: direct to Linden Lab's login server from the phone.
         public async Task<LoginResult> LoginAsync(Ticket ticket, string first, string last, string password,
                                                   string mac, TimeSpan timeout)
         {
             var r = new LoginResult { LoginServer = ticket.LoginUri };
             _client ??= new GridClient();
             _client.Settings.World.StoreLandPatches = true;
+            _client.Settings.Timing.LoginTimeout = 25000;
+            _client.Settings.Timing.CapsTimeout = 15000;
 
             var p = _client.Network.DefaultLoginParams(first, last, password, Release.Channel, Release.Version);
             p.URI = ticket.LoginUri;

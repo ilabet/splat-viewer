@@ -40,18 +40,8 @@ namespace SplatViewer.Net
         // first/last/password are used for this login only; nothing is written to disk.
         public async Task<LoginResult> Login(string firstName, string lastName, string password, string grid = "agni")
         {
-            Ticket ticket;
-            try
-            {
-                ticket = _gateway != null && _gateway.HasGateway
-                    ? await _gateway.Ticket(grid)
-                    : GatewayClient.DirectTicket(grid);
-            }
-            catch
-            {
-                // A dead or unreachable gateway must never block Second Life sign-in.
-                ticket = GatewayClient.DirectTicket(grid);
-            }
+            // Go straight to Linden Lab without waiting on the Railway gateway so connect is PC-fast.
+            var ticket = GatewayClient.DirectTicket(grid);
             var r = new LoginResult { Grid = grid, LoginServer = ticket.LoginUri };
 
             // Everything Second Life is done by IlSession, which only exists when the protocol
@@ -68,7 +58,7 @@ namespace SplatViewer.Net
 
             Client.Configure(Release.Channel, Release.Version, Release.VersionId);
             var login = await Client.LoginAsync(ticket, firstName.Trim(), lastName.Trim(), password, DeviceMac(),
-                                                TimeSpan.FromSeconds(45));
+                                                TimeSpan.FromSeconds(30));
             r.Ok = login.Ok;
             r.Message = login.Message;
             if (login.Ok)
@@ -76,8 +66,16 @@ namespace SplatViewer.Net
                 r.Avatar = login.Avatar;
                 r.AvatarId = login.AvatarId;
                 r.RegionName = login.RegionName;
-                try { await _gateway.Open(grid, r.Avatar, r.AvatarId, r.Message); }
-                catch { /* the gateway is a convenience, not the login */ }
+                // Record online presence with the gateway in the background without delaying entering world.
+                if (_gateway != null && _gateway.HasGateway)
+                {
+                    var g = grid; var av = r.Avatar; var aid = r.AvatarId; var msg = r.Message;
+                    _ = Task.Run(async () =>
+                    {
+                        try { await _gateway.Open(g, av, aid, msg); }
+                        catch { /* the gateway is a convenience, not the login */ }
+                    });
+                }
             }
             Result = r;
             return r;

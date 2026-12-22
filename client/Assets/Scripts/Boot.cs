@@ -50,14 +50,13 @@ namespace SplatViewer
                 ? regionName
                 : PlayerPrefs.GetString("splat.lastregion", "the world");
             LoadingScreen.Show("Entering " + region);
-            await Task.Delay(600);
             var load = SceneManager.LoadSceneAsync(WorldBuildIndex);
             if (load == null) { LoadingScreen.Hide(); Debug.LogError($"Social Splat Mobile: {WorldScene} scene is not in the build."); return; }
-            load.completed += op => { WireWorld(); LoadingScreen.Progress(0.95f, "Rezzing your surroundings"); _ = HideWhenReady(); };
+            load.completed += op => { WireWorld(); LoadingScreen.Progress(0.95f, "Streaming surroundings"); _ = HideWhenReady(); };
         }
 
-        // Keep the loading screen up briefly so initial terrain, textures, and avatars stream in behind it.
-        async Task HideWhenReady() { await Task.Delay(2500); LoadingScreen.Hide(); }
+        // Drop straight into the 3D world as soon as the scene is wired; nearby objects stream in smoothly.
+        async Task HideWhenReady() { await Task.Delay(350); LoadingScreen.Hide(); }
 
         // The World scene has the camera, the sun and the HUD; this hands it the live session.
         void WireWorld()

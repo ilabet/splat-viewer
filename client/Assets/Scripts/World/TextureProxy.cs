@@ -21,7 +21,8 @@ namespace SplatViewer.World
         public string Gateway = "https://social-splat-mobile.up.railway.app";
         public IlSession Session;
         public bool UseAstc = true;                 // phones with ASTC; RGBA8 fallback otherwise
-        public int BudgetPerFrame = 4;              // uploads per frame, to keep the frame time steady
+        public int BudgetPerFrame = 2;              // GPU uploads per frame to keep frame time flat
+        public int MaxConcurrentFetches = 6;        // Roblox-style bounded mobile HTTP streaming
         public int CacheEntries = 400;
         public int DiskCacheMaxFiles = 400;
 
@@ -53,6 +54,9 @@ namespace SplatViewer.World
         readonly ConcurrentDictionary<string, Texture2D> _done = new();
         readonly Queue<Action> _uploads = new();
         readonly Dictionary<string, List<Action<Texture2D>>> _waiting = new();
+        readonly Queue<(string key, string url, int size, string fmt)> _pendingNear = new();
+        readonly Queue<(string key, string url, int size, string fmt)> _pendingOther = new();
+        int _inFlight;
 
         // Texture ids are Second Life asset UUIDs; resolved via the current sim's GetTexture capability.
         public void Request(UUID assetId, LodRing ring, Action<Texture2D> onReady)
@@ -105,9 +109,35 @@ namespace SplatViewer.World
             {
                 list = new List<Action<Texture2D>>();
                 _waiting[key] = list;
-                _ = Fetch(key, assetUrl, size, fmt);
+                var job = (key, assetUrl, size, fmt);
+                if (ring == LodRing.Near) _pendingNear.Enqueue(job);
+                else _pendingOther.Enqueue(job);
+                PumpQueue();
             }
             list.Add(onReady);
+        }
+
+        void PumpQueue()
+        {
+            while (_inFlight < MaxConcurrentFetches)
+            {
+                (string key, string url, int size, string fmt) job;
+                if (_pendingNear.Count > 0) job = _pendingNear.Dequeue();
+                else if (_pendingOther.Count > 0) job = _pendingOther.Dequeue();
+                else break;
+                _inFlight++;
+                _ = FetchWrapper(job.key, job.url, job.size, job.fmt);
+            }
+        }
+
+        async Task FetchWrapper(string key, string assetUrl, int size, string fmt)
+        {
+            try { await Fetch(key, assetUrl, size, fmt); }
+            finally
+            {
+                _inFlight = Math.Max(0, _inFlight - 1);
+                PumpQueue();
+            }
         }
 
         async Task Fetch(string key, string assetUrl, int size, string fmt)

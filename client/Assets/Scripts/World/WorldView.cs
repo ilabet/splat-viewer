@@ -26,6 +26,7 @@ namespace SplatViewer.World
         public Camera Viewer;
         public float NameTagDistance = 40f;
         public int MaxPrims = 400;
+        public int MaxPrimsPerFrame = 8;        // Roblox-style frame-budgeted streaming (no lag spikes)
         public int MaxAvatars = 64;
 
         // Second Life is Z-up, metres, right-handed; Unity is Y-up, metres, left-handed.
@@ -39,23 +40,53 @@ namespace SplatViewer.World
         // Every prim object in the world, so the LOD rings can walk them without a scene search.
         public static readonly Dictionary<UUID, GameObject> PrimObjects = new();
 
-        readonly Dictionary<UUID, GameObject> _prims = new();
+        sealed class PrimSlot
+        {
+            public GameObject Go;
+            public Transform T;
+            public MeshFilter Filter;
+            public MeshRenderer Renderer;
+            public Vector3 LastPos;
+            public Quaternion LastRot;
+            public Vector3 LastScale;
+            public UUID LastBoxTex;
+            public bool HasTransform;
+        }
+
+        struct PendingPrim
+        {
+            public UUID Id;
+            public SlVector3 Pos;
+            public SlVector3 Scale;
+            public LibreMetaverse.Quaternion Rot;
+            public UUID Tex;
+            public float DistSq;
+        }
+
+        readonly Dictionary<UUID, PrimSlot> _prims = new();
         readonly Dictionary<UUID, GameObject> _avatars = new();
         readonly Dictionary<UUID, Renderer> _avatarRenderers = new();
         readonly Queue<UUID> _primOrder = new();
-        readonly Stack<GameObject> _primPool = new();
+        readonly Stack<PrimSlot> _primPool = new();
         readonly Stack<GameObject> _avatarPool = new();
         readonly Dictionary<UUID, Texture2D> _texCache = new();
+        readonly Dictionary<string, Material> _sharedMats = new();
+        readonly List<PendingPrim> _streamList = new();
+        int _streamCursor;
 
         float _nextScan, _nextTerrain;
+        int _terrainStableTicks;
+        Shader _urpShader;
         Material _primMat, _avatarMat, _groundMat, _waterMat;
         Transform _root, _waterPlane;
         Mesh _terrainMesh;
+        Vector3[] _terrainVerts;
         MeshCollider _terrainCol;
         Texture2D _terrainTex;
         const int TerrainGrid = 32; // 32x32 quads (8 m step) across the 256 m region
 
         // ---- screen furniture ----------------------------------------------------------------
+        Canvas _legacyHud;
         Text _where, _chatText;
         InputField _chatInput, _tpInput;
         readonly List<string> _chatLines = new();
@@ -68,11 +99,11 @@ namespace SplatViewer.World
             _root = new GameObject("SL World").transform;
             _root.SetParent(transform, false);
 
-            var urp = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            _primMat = new Material(urp) { name = "SL Prim" };
-            _avatarMat = new Material(urp) { name = "SL Avatar" };
+            _urpShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            _primMat = new Material(_urpShader) { name = "SL Prim", enableInstancing = true };
+            _avatarMat = new Material(_urpShader) { name = "SL Avatar", enableInstancing = true };
             _avatarMat.color = new Color(0.55f, 0.6f, 0.72f);
-            _groundMat = new Material(urp) { name = "SL Ground" };
+            _groundMat = new Material(_urpShader) { name = "SL Ground" };
             _groundMat.color = Color.white;
             _terrainTex = new Texture2D(TerrainGrid + 1, TerrainGrid + 1, TextureFormat.RGBA32, false)
             {
@@ -80,7 +111,7 @@ namespace SplatViewer.World
                 wrapMode = TextureWrapMode.Clamp,
             };
             _groundMat.mainTexture = _terrainTex;
-            _waterMat = new Material(urp) { name = "SL Water" };
+            _waterMat = new Material(_urpShader) { name = "SL Water" };
             _waterMat.color = new Color(0.08f, 0.36f, 0.56f, 0.72f);
             if (_waterMat.HasProperty("_Surface")) _waterMat.SetFloat("_Surface", 1f);
             if (_waterMat.HasProperty("_Blend")) _waterMat.SetFloat("_Blend", 0f);
@@ -103,6 +134,7 @@ namespace SplatViewer.World
         void BuildUi()
         {
             var canvas = new GameObject("HUD").AddComponent<Canvas>();
+            _legacyHud = canvas;
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 1;            // the AppShell draws the real chrome above this
             canvas.gameObject.SetActive(false);
@@ -183,17 +215,22 @@ namespace SplatViewer.World
         {
             if (Session == null || !Session.Connected) return;
             TickMove();
-            TickHud();
+            if (_legacyHud != null && _legacyHud.gameObject.activeInHierarchy) TickHud();
+
             if (Time.time >= _nextTerrain)
             {
-                _nextTerrain = Time.time + 2f;
+                _nextTerrain = Time.time + (_terrainStableTicks >= 3 ? 6f : 1.5f);
                 UpdateTerrain();
             }
-            if (Time.time < _nextScan) return;
-            _nextScan = Time.time + 1f;
 
-            SyncAvatars();
-            SyncPrims();
+            if (Time.time >= _nextScan && _streamCursor >= _streamList.Count)
+            {
+                _nextScan = Time.time + 0.75f;
+                SyncAvatars();
+                QueuePrimStream();
+            }
+
+            DrainPrimStream();
         }
 
         // Where the phone is standing becomes where the avatar stands: 10 updates a second.
@@ -249,7 +286,8 @@ namespace SplatViewer.World
                     tris[t++] = a; tris[t++] = c; tris[t++] = d;
                 }
             }
-            _terrainMesh.vertices = verts;
+            _terrainVerts = verts;
+            _terrainMesh.vertices = _terrainVerts;
             _terrainMesh.uv = uvs;
             _terrainMesh.triangles = tris;
             _terrainMesh.RecalculateNormals();
@@ -301,8 +339,8 @@ namespace SplatViewer.World
 
         void UpdateTerrain()
         {
-            if (Session == null || _terrainMesh == null) return;
-            var verts = _terrainMesh.vertices;
+            if (Session == null || _terrainMesh == null || _terrainVerts == null) return;
+            var verts = _terrainVerts;
             var step = 256f / TerrainGrid;
             var changed = false;
             for (int gy = 0; gy <= TerrainGrid; gy++)
@@ -326,7 +364,8 @@ namespace SplatViewer.World
                 var wh = Session.WaterHeight;
                 if (Mathf.Abs(wp.y - wh) > 0.05f) _waterPlane.position = new Vector3(wp.x, wh, wp.z);
             }
-            if (!changed) return;
+            if (!changed) { _terrainStableTicks++; return; }
+            _terrainStableTicks = 0;
             _terrainMesh.vertices = verts;
             _terrainMesh.RecalculateNormals();
             _terrainMesh.RecalculateBounds();
@@ -342,108 +381,197 @@ namespace SplatViewer.World
             foreach (var _ in Session.Avatars()) _avatarCount++;
         }
 
-        void SyncPrims()
+        // Roblox-style distance-prioritized streaming: gather region prims and sort nearest-first so
+        // objects right in front of the player appear immediately while distant ones stream quietly.
+        void QueuePrimStream()
         {
+            _streamList.Clear();
+            _streamCursor = 0;
+            var camPos = Viewer ? Viewer.transform.position : ToUnity(Session.Position);
             foreach (var (id, pos, scale, rot, tex) in Session.Prims())
             {
-                var prim = Session.Prim(id);
-                if (!_prims.ContainsKey(id))
+                var upos = ToUnity(pos);
+                var diff = upos - camPos;
+                _streamList.Add(new PendingPrim
                 {
-                    if (_prims.Count >= MaxPrims) break;
-                    var go = _primPool.Count > 0 ? _primPool.Pop() : MakePrim();
-                    go.SetActive(true);
-                    go.transform.SetParent(_root, false);
-                    _prims[id] = go;
-                    PrimObjects[id] = go;
+                    Id = id,
+                    Pos = pos,
+                    Scale = scale,
+                    Rot = rot,
+                    Tex = tex,
+                    DistSq = diff.sqrMagnitude,
+                });
+            }
+            _streamList.Sort((a, b) => a.DistSq.CompareTo(b.DistSq));
+        }
+
+        // Process at most MaxPrimsPerFrame prims per frame to keep mobile frame times locked and smooth.
+        void DrainPrimStream()
+        {
+            int budget = MaxPrimsPerFrame;
+            while (_streamCursor < _streamList.Count && budget > 0)
+            {
+                var item = _streamList[_streamCursor++];
+                var id = item.Id;
+                var prim = Session.Prim(id);
+                if (!_prims.TryGetValue(id, out var slot))
+                {
+                    if (_prims.Count >= MaxPrims) continue;
+                    slot = _primPool.Count > 0 ? _primPool.Pop() : MakePrim();
+                    slot.Go.SetActive(true);
+                    slot.T.SetParent(_root, false);
+                    _prims[id] = slot;
+                    PrimObjects[id] = slot.Go;
                     _primOrder.Enqueue(id);
+                    budget--;
                 }
-                var t = _prims[id].transform;
-                t.position = ToUnity(pos);
-                t.rotation = new Quaternion(-rot.X, rot.Z, -rot.Y, rot.W);
+
+                var upos = ToUnity(item.Pos);
+                var urot = new Quaternion(-item.Rot.X, item.Rot.Z, -item.Rot.Y, item.Rot.W);
+                if (!slot.HasTransform || (slot.LastPos - upos).sqrMagnitude > 0.0001f)
+                {
+                    slot.T.position = upos;
+                    slot.LastPos = upos;
+                }
+                if (!slot.HasTransform || Quaternion.Dot(slot.LastRot, urot) < 0.9999f)
+                {
+                    slot.T.rotation = urot;
+                    slot.LastRot = urot;
+                }
 
                 // The ring decides the detail; past the far ring the object is not drawn at all.
                 var ring = Lod != null ? Lod.Of(id) : Ring.Near;
                 if (ring == Ring.Culled)
                 {
-                    if (_prims[id].activeSelf) _prims[id].SetActive(false);
+                    if (slot.Go.activeSelf) slot.Go.SetActive(false);
+                    slot.HasTransform = true;
                     continue;
                 }
-                if (!_prims[id].activeSelf) _prims[id].SetActive(true);
-                var shadow = ring == Ring.Far ? UnityEngine.Rendering.ShadowCastingMode.Off
-                                              : UnityEngine.Rendering.ShadowCastingMode.On;
-                var mr = _prims[id].GetComponent<MeshRenderer>();
-                if (mr && mr.shadowCastingMode != shadow) mr.shadowCastingMode = shadow;
+                if (!slot.Go.activeSelf) slot.Go.SetActive(true);
+
+                var shadow = ring == Ring.Near ? UnityEngine.Rendering.ShadowCastingMode.On
+                                               : UnityEngine.Rendering.ShadowCastingMode.Off;
+                if (slot.Renderer && slot.Renderer.shadowCastingMode != shadow)
+                    slot.Renderer.shadowCastingMode = shadow;
 
                 // A prim with real geometry carries its size in the vertices; a box needs a scale.
                 var geo = Shapes != null ? Shapes.ForPrim(prim, ring) : null;
-                var filter = _prims[id].GetComponent<MeshFilter>();
                 if (geo?.Mesh != null)
                 {
-                    if (filter.sharedMesh != geo.Mesh)
+                    if (slot.Filter.sharedMesh != geo.Mesh)
                     {
-                        filter.sharedMesh = geo.Mesh;
-                        ApplyFaces(id, prim, geo, _prims[id].GetComponent<MeshRenderer>());
+                        slot.Filter.sharedMesh = geo.Mesh;
+                        ApplyFaces(id, prim, geo, slot.Renderer, ring);
+                        budget--;
                     }
-                    t.localScale = Vector3.one;
+                    if (!slot.HasTransform || slot.LastScale != Vector3.one)
+                    {
+                        slot.T.localScale = Vector3.one;
+                        slot.LastScale = Vector3.one;
+                    }
                 }
                 else
                 {
-                    t.localScale = new Vector3(Mathf.Max(0.05f, scale.X), Mathf.Max(0.05f, scale.Z), Mathf.Max(0.05f, scale.Y));
-                    if (filter.sharedMesh != BoxMesh) filter.sharedMesh = BoxMesh;
-                    if (tex != UUID.Zero) ApplyTexture(id, tex, _prims[id].GetComponent<MeshRenderer>().sharedMaterial);
+                    var uscale = new Vector3(
+                        Mathf.Max(0.05f, item.Scale.X),
+                        Mathf.Max(0.05f, item.Scale.Z),
+                        Mathf.Max(0.05f, item.Scale.Y));
+                    if (!slot.HasTransform || (slot.LastScale - uscale).sqrMagnitude > 0.0001f)
+                    {
+                        slot.T.localScale = uscale;
+                        slot.LastScale = uscale;
+                    }
+                    if (slot.Filter.sharedMesh != BoxMesh) slot.Filter.sharedMesh = BoxMesh;
+                    if (item.Tex != UUID.Zero && slot.LastBoxTex != item.Tex)
+                    {
+                        slot.LastBoxTex = item.Tex;
+                        slot.Renderer.sharedMaterial = GetSharedMaterial(item.Tex, Color.white, 0, 0f, false, ring);
+                        budget--;
+                    }
                 }
+                slot.HasTransform = true;
             }
         }
 
-        GameObject MakePrim()
+        PrimSlot MakePrim()
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.GetComponent<Renderer>().sharedMaterial = _primMat;
             var col = go.GetComponent<Collider>();
             if (col) Destroy(col);
-            return go;
+            var mr = go.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = _primMat;
+            return new PrimSlot
+            {
+                Go = go,
+                T = go.transform,
+                Filter = go.GetComponent<MeshFilter>(),
+                Renderer = mr,
+            };
         }
 
-        // Every face of a real prim keeps its own texture: one material per submesh.
-        void ApplyFaces(UUID primId, LibreMetaverse.Primitive prim, PrimGeometry geo, MeshRenderer r)
+        // Shared GPU-instanced material pool: collapses hundreds of prim faces into a handful of draw calls.
+        Material GetSharedMaterial(UUID tex, Color col, int shiny, float glow, bool fullbright, Ring ring)
+        {
+            var r = Mathf.RoundToInt(col.r * 31f);
+            var g = Mathf.RoundToInt(col.g * 31f);
+            var b = Mathf.RoundToInt(col.b * 31f);
+            var a = Mathf.RoundToInt(col.a * 15f);
+            var gl = Mathf.RoundToInt(Mathf.Clamp01(glow) * 10f);
+            var key = $"{tex}|{r},{g},{b},{a}|{shiny}|{gl}|{(fullbright ? 1 : 0)}";
+            if (_sharedMats.TryGetValue(key, out var existing) && existing != null)
+                return existing;
+
+            var mat = new Material(_urpShader) { name = "SL Shared", enableInstancing = true };
+            mat.color = col;
+            if (col.a < 0.99f)
+            {
+                if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
+                if (mat.HasProperty("_SrcBlend")) mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                if (mat.HasProperty("_DstBlend")) mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                if (mat.HasProperty("_ZWrite")) mat.SetInt("_ZWrite", 0);
+                mat.renderQueue = 3000;
+            }
+            if (shiny > 0 && mat.HasProperty("_Smoothness"))
+                mat.SetFloat("_Smoothness", shiny * 0.28f);
+            if (glow > 0.01f || fullbright)
+            {
+                mat.EnableKeyword("_EMISSION");
+                var strength = fullbright ? Mathf.Max(0.85f, glow * 2.5f) : glow * 2.5f;
+                mat.SetColor("_EmissionColor", new Color(col.r, col.g, col.b, 1f) * strength);
+            }
+            _sharedMats[key] = mat;
+            if (tex != UUID.Zero) ApplyTexture(tex, ring, mat);
+            return mat;
+        }
+
+        // Every face of a real prim keeps its own texture, backed by the shared instanced material pool.
+        void ApplyFaces(UUID primId, LibreMetaverse.Primitive prim, PrimGeometry geo, MeshRenderer r, Ring ring)
         {
             var faces = prim?.Textures;
             if (faces == null || geo.Mesh == null) return;
             var count = geo.Mesh.subMeshCount;
             var mats = new Material[count];
-            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             for (int i = 0; i < count; i++)
             {
-                mats[i] = new Material(shader) { name = "prim face" };
                 UUID tex = UUID.Zero;
+                var col = Color.white;
+                int shiny = 0;
+                float glow = 0f;
+                bool fullbright = false;
                 try
                 {
                     var face = faces.GetFace((byte)i);
                     if (face != null && face.Valid)
                     {
                         tex = face.TextureID;
-                        var col = new Color(face.RGBA.R, face.RGBA.G, face.RGBA.B, face.RGBA.A);
-                        mats[i].color = col;
-                        if (col.a < 0.99f)
-                        {
-                            if (mats[i].HasProperty("_Surface")) mats[i].SetFloat("_Surface", 1f);
-                            if (mats[i].HasProperty("_SrcBlend")) mats[i].SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-                            if (mats[i].HasProperty("_DstBlend")) mats[i].SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-                            if (mats[i].HasProperty("_ZWrite")) mats[i].SetInt("_ZWrite", 0);
-                            mats[i].renderQueue = 3000;
-                        }
-                        if (face.Shiny != LibreMetaverse.Shininess.None && mats[i].HasProperty("_Smoothness"))
-                            mats[i].SetFloat("_Smoothness", (float)face.Shiny * 0.28f);
-                        if (face.Glow > 0.01f || face.Fullbright)
-                        {
-                            mats[i].EnableKeyword("_EMISSION");
-                            var strength = face.Fullbright ? Mathf.Max(0.85f, face.Glow * 2.5f) : face.Glow * 2.5f;
-                            mats[i].SetColor("_EmissionColor", new Color(col.r, col.g, col.b, 1f) * strength);
-                        }
+                        col = new Color(face.RGBA.R, face.RGBA.G, face.RGBA.B, face.RGBA.A);
+                        shiny = (int)face.Shiny;
+                        glow = face.Glow;
+                        fullbright = face.Fullbright;
                     }
                 }
                 catch { }
-                if (tex != UUID.Zero) ApplyTexture(primId, tex, mats[i]);
+                mats[i] = GetSharedMaterial(tex, col, shiny, glow, fullbright, ring);
             }
             r.sharedMaterials = mats;
         }
@@ -461,8 +589,8 @@ namespace SplatViewer.World
             }
         }
 
-        // A cached texture goes straight onto the material; a new one arrives later.
-        void ApplyTexture(UUID id, UUID tex, Material mat)
+        // A cached texture goes straight onto the shared material; a new one arrives asynchronously at the prim's LOD ring size.
+        void ApplyTexture(UUID tex, Ring ring, Material mat)
         {
             if (mat == null) return;
             if (_texCache.TryGetValue(tex, out var cached) && cached)
@@ -470,7 +598,7 @@ namespace SplatViewer.World
                 mat.mainTexture = cached;
                 return;
             }
-            Textures?.Request(tex, LodRing.Near, t =>
+            Textures?.Request(tex, TextureProxy.ToRing(ring), t =>
             {
                 if (!t) return;
                 _texCache[tex] = t;

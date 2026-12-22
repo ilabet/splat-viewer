@@ -12,6 +12,11 @@ import java.util.Map;
 // Native Android HTTPS transport backed by HttpURLConnection (Conscrypt TLS 1.3 + Android system CA store).
 // Bypasses Mono/IL2CPP HttpClientHandler TLS failures on Android devices.
 public class AndroidHttpBridge {
+    static {
+        System.setProperty("http.keepAlive", "true");
+        System.setProperty("http.maxConnections", "8");
+    }
+
     public static class Response {
         public int status;
         public String contentType;
