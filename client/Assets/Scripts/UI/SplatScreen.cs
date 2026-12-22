@@ -74,6 +74,26 @@ namespace SplatViewer.UI
 #endif
         }
 
+        public static bool PollDetectedProfile(out string username, out string avatarUrl)
+        {
+            username = "";
+            avatarUrl = "";
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using (var web = new AndroidJavaClass("online.socialsplat.viewer.SplatWebView"))
+                {
+                    if (!web.CallStatic<bool>("hasPendingProfile")) return false;
+                    username = web.CallStatic<string>("consumeDetectedUser") ?? "";
+                    avatarUrl = web.CallStatic<string>("getDetectedAvatar") ?? "";
+                    return !string.IsNullOrEmpty(username);
+                }
+            }
+            catch { }
+#endif
+            return false;
+        }
+
         void Awake()
         {
             if (Target)

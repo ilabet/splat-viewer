@@ -73,12 +73,19 @@ namespace SplatViewer.UI
         bool _webLoaded;
         bool _settingsOpen;
         bool _galleryOpen;
+        bool _linkPopupOpen;
         bool _portraitBrowse;
+        float _nextProfilePoll;
+        string _pendingLinkUser = "";
+        string _pendingLinkAvatar = "";
+        string _dismissedLinkUser = "";
 
         Canvas _canvas;
         RectTransform _leftPane, _rightPane, _portraitTabs, _webSlot;
         RectTransform _settingsSheet, _settingsBody;
         RectTransform _gallerySheet, _galleryBody;
+        RectTransform _linkPopup;
+        Text _linkPopupBody;
         int _galleryPage;
         Button _galleryPrevBtn, _galleryNextBtn;
         Text _galleryPageLabel;
@@ -88,6 +95,7 @@ namespace SplatViewer.UI
         Text _lightboxCaption;
         string _lightboxPath;
         Text _profileLabel;
+        Text _profileInitial;
 
         readonly List<(string path, Image bg, Text txt)> _navPills = new();
         readonly List<Texture2D> _galleryTextures = new();
@@ -98,8 +106,23 @@ namespace SplatViewer.UI
         Sprite _galleryIconSprite;
         Sprite _dotsIconSprite;
 
+        void Awake()
+        {
+            LockLandscape();
+        }
+
+        static void LockLandscape()
+        {
+            Screen.autorotateToPortrait = false;
+            Screen.autorotateToPortraitUpsideDown = false;
+            Screen.autorotateToLandscapeLeft = true;
+            Screen.autorotateToLandscapeRight = true;
+            Screen.orientation = ScreenOrientation.AutoRotation;
+        }
+
         void Start()
         {
+            LockLandscape();
             ApplySavedPrefs();
             BuildUiIfMissing();
             if (About)
@@ -117,6 +140,20 @@ namespace SplatViewer.UI
             if (!_built) return;
             if (Screen.width != _lastW || Screen.height != _lastH)
                 RefreshLayout(false);
+
+            if (Time.unscaledTime >= _nextProfilePoll)
+            {
+                _nextProfilePoll = Time.unscaledTime + 1f;
+                if (!_linkPopupOpen && !_busy && SplatScreen.PollDetectedProfile(out var user, out var avatar))
+                {
+                    var linked = PlayerPrefs.GetString("splat.linked.user", "").Trim();
+                    if (!string.Equals(linked, user, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(_dismissedLinkUser, user, StringComparison.OrdinalIgnoreCase))
+                    {
+                        ShowLinkProfilePopup(user, avatar);
+                    }
+                }
+            }
         }
 
         void OnDisable() => SplatScreen.HideOverlay();
@@ -219,35 +256,35 @@ namespace SplatViewer.UI
             div.sizeDelta = new Vector2(0f, 2f);
             div.gameObject.AddComponent<Image>().color = new Color(SplatBlush.r, SplatBlush.g, SplatBlush.b, 0.45f);
 
-            // Header Row 1: MY HOME / SOCIAL SPLAT on left, User Social Splat Profile on right.
+            // Header Row 1: SOCIAL SPLAT brand on left, User Social Splat Profile on right.
             var row1 = MakeRect(header, "TopRow");
             row1.anchorMin = new Vector2(0f, 0.52f);
             row1.anchorMax = new Vector2(1f, 1f);
             row1.offsetMin = new Vector2(24f, 4f);
             row1.offsetMax = new Vector2(-24f, -6f);
 
-            var homeNav = MakeText(row1, "MY HOME   <color=#f472b6>SOCIAL SPLAT</color>", 26, FontStyle.Bold, Theme.Primary, TextAnchor.MiddleLeft);
+            var homeNav = MakeText(row1, "<color=#f4b6d0>SOCIAL</color> <color=#ccb3f2>SPLAT</color>", 28, FontStyle.Bold, SplatPink, TextAnchor.MiddleLeft);
             homeNav.supportRichText = true;
             var hnr = homeNav.rectTransform;
             hnr.anchorMin = new Vector2(0f, 0f);
-            hnr.anchorMax = new Vector2(0.52f, 1f);
+            hnr.anchorMax = new Vector2(0.50f, 1f);
             hnr.offsetMin = Vector2.zero;
             hnr.offsetMax = Vector2.zero;
             var homeBtn = homeNav.gameObject.AddComponent<Button>();
             homeBtn.onClick.AddListener(() => NavigateSplat("/"));
 
-            // User Social Splat Profile badge (top right of left header, like "SnarkyWitch, let's DANCE!").
+            // User Social Splat Profile badge (top right of left header).
             var profGo = new GameObject("ProfileBadge", typeof(RectTransform), typeof(Image), typeof(Button));
             profGo.transform.SetParent(row1, false);
             var pr = profGo.GetComponent<RectTransform>();
-            pr.anchorMin = new Vector2(0.55f, 0.1f);
+            pr.anchorMin = new Vector2(0.52f, 0.1f);
             pr.anchorMax = new Vector2(1f, 0.9f);
             pr.offsetMin = Vector2.zero;
             pr.offsetMax = Vector2.zero;
             var pImg = profGo.GetComponent<Image>();
             pImg.sprite = _pillSprite;
             pImg.type = Image.Type.Sliced;
-            pImg.color = new Color(1f, 1f, 1f, 0.08f);
+            pImg.color = new Color(1f, 1f, 1f, 0.10f);
             profGo.GetComponent<Button>().onClick.AddListener(() => NavigateSplat("/profile"));
 
             var avatarDot = MakeRect(profGo.transform, "AvatarDot");
@@ -258,19 +295,17 @@ namespace SplatViewer.UI
             var aImg = avatarDot.gameObject.AddComponent<Image>();
             aImg.sprite = _circleSprite;
             aImg.color = SplatBlush;
-            var aInit = MakeText(avatarDot, "S", 20, FontStyle.Bold, PillInk, TextAnchor.MiddleCenter);
-            Stretch(aInit.rectTransform);
+            _profileInitial = MakeText(avatarDot, "S", 20, FontStyle.Bold, PillInk, TextAnchor.MiddleCenter);
+            Stretch(_profileInitial.rectTransform);
 
             var savedUser = PlayerPrefs.GetString("splat.lastuser", "").Trim();
-            var profGreeting = string.IsNullOrEmpty(savedUser)
-                ? "Link Social Splat Profile"
-                : $"{savedUser.Split(' ')[0]}, let's SPLAT!";
-            _profileLabel = MakeText(profGo.transform, profGreeting, 20, FontStyle.Bold, Theme.Primary, TextAnchor.MiddleLeft);
+            _profileLabel = MakeText(profGo.transform, "Link Social Splat Profile", 20, FontStyle.Bold, Theme.Primary, TextAnchor.MiddleLeft);
             var plr = _profileLabel.rectTransform;
             plr.anchorMin = new Vector2(0f, 0f);
             plr.anchorMax = new Vector2(1f, 1f);
             plr.offsetMin = new Vector2(56f, 0f);
             plr.offsetMax = new Vector2(-14f, 0f);
+            RefreshLinkedProfileBadge();
 
             // Header Row 2: Pill tabs (HUD, WALLET, SHOP, NEWS, UPDATES, HELP?) + Back button.
             var row2 = MakeRect(header, "PillRow");
@@ -464,6 +499,84 @@ namespace SplatViewer.UI
             BuildSettingsModal();
             BuildGalleryModal();
             BuildLightbox();
+            BuildLinkProfilePopup();
+        }
+
+        void RefreshLinkedProfileBadge()
+        {
+            var linked = PlayerPrefs.GetString("splat.linked.user", "").Trim();
+            if (_profileLabel != null)
+                _profileLabel.text = string.IsNullOrEmpty(linked) ? "Link Social Splat Profile" : linked;
+            if (_profileInitial != null)
+                _profileInitial.text = string.IsNullOrEmpty(linked) ? "S" : linked.Substring(0, 1).ToUpperInvariant();
+        }
+
+        void BuildLinkProfilePopup()
+        {
+            _linkPopup = MakeRect(_canvas.transform, "LinkProfilePopup");
+            Stretch(_linkPopup);
+            _linkPopup.gameObject.AddComponent<Image>().color = new Color(0.04f, 0.03f, 0.07f, 0.88f);
+
+            var card = MakeRect(_linkPopup, "Card");
+            card.anchorMin = new Vector2(0.28f, 0.30f);
+            card.anchorMax = new Vector2(0.72f, 0.70f);
+            card.offsetMin = Vector2.zero;
+            card.offsetMax = Vector2.zero;
+            card.gameObject.AddComponent<Image>().color = SplatBar;
+
+            var title = MakeText(card, "Link Social Splat Profile?", 32, FontStyle.Bold, SplatPink, TextAnchor.MiddleCenter);
+            title.rectTransform.anchorMin = new Vector2(0.06f, 0.68f);
+            title.rectTransform.anchorMax = new Vector2(0.94f, 0.90f);
+            title.rectTransform.offsetMin = Vector2.zero;
+            title.rectTransform.offsetMax = Vector2.zero;
+
+            _linkPopupBody = MakeText(card, "", 22, FontStyle.Normal, Theme.Primary, TextAnchor.MiddleCenter);
+            _linkPopupBody.rectTransform.anchorMin = new Vector2(0.08f, 0.36f);
+            _linkPopupBody.rectTransform.anchorMax = new Vector2(0.92f, 0.66f);
+            _linkPopupBody.rectTransform.offsetMin = Vector2.zero;
+            _linkPopupBody.rectTransform.offsetMax = Vector2.zero;
+
+            var btnRow = MakeRect(card, "Buttons");
+            btnRow.anchorMin = new Vector2(0.08f, 0.10f);
+            btnRow.anchorMax = new Vector2(0.92f, 0.30f);
+            btnRow.offsetMin = Vector2.zero;
+            btnRow.offsetMax = Vector2.zero;
+            var h = btnRow.gameObject.AddComponent<HorizontalLayoutGroup>();
+            h.spacing = 18f;
+            h.childControlWidth = true;
+            h.childControlHeight = true;
+            h.childForceExpandWidth = true;
+            h.childForceExpandHeight = true;
+
+            PillBtn(btnRow, "Not Now", SplatCard, Theme.Primary, () =>
+            {
+                _dismissedLinkUser = _pendingLinkUser;
+                _linkPopupOpen = false;
+                _linkPopup.gameObject.SetActive(false);
+                UpdateWebView(false);
+            });
+            PillBtn(btnRow, "Yes, Link Profile", SplatBlush, PillInk, () =>
+            {
+                PlayerPrefs.SetString("splat.linked.user", _pendingLinkUser);
+                PlayerPrefs.SetString("splat.linked.avatar", _pendingLinkAvatar ?? "");
+                RefreshLinkedProfileBadge();
+                _linkPopupOpen = false;
+                _linkPopup.gameObject.SetActive(false);
+                UpdateWebView(false);
+            });
+
+            _linkPopup.gameObject.SetActive(false);
+        }
+
+        void ShowLinkProfilePopup(string username, string avatarUrl)
+        {
+            _pendingLinkUser = username;
+            _pendingLinkAvatar = avatarUrl ?? "";
+            _linkPopupOpen = true;
+            if (_linkPopupBody)
+                _linkPopupBody.text = $"You signed into Social Splat as {username}.\nShow this profile in your viewer header?";
+            SplatScreen.HideOverlay();
+            if (_linkPopup) _linkPopup.gameObject.SetActive(true);
         }
 
         // ---- Settings / Options Modal ---------------------------------------------------------
@@ -883,7 +996,7 @@ namespace SplatViewer.UI
 
         void UpdateWebView(bool navigate)
         {
-            if (_settingsOpen || _galleryOpen || _busy)
+            if (_settingsOpen || _galleryOpen || _linkPopupOpen || _busy)
             {
                 SplatScreen.HideOverlay();
                 return;
@@ -1300,7 +1413,6 @@ namespace SplatViewer.UI
                 {
                     signedIn = true;
                     PlayerPrefs.SetString("splat.lastuser", name);
-                    if (_profileLabel != null) _profileLabel.text = $"{first}, let's SPLAT!";
                     if (Password) Password.text = "";   // never keep the password around
                     SetStatus($"In world as {result.Avatar}");
                     OnLoggedIn?.Invoke(result);

@@ -18,8 +18,8 @@ namespace SplatViewer.Net
 
     public sealed class GatewayClient
     {
-        static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        static readonly HttpClient TicketHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+        static readonly HttpClient Http = new HttpClient(new WinHttpHandler()) { Timeout = TimeSpan.FromSeconds(15) };
+        static readonly HttpClient TicketHttp = new HttpClient(new WinHttpHandler()) { Timeout = TimeSpan.FromSeconds(4) };
         readonly string _base;
         readonly string _device;
 
