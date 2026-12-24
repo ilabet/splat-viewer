@@ -21,6 +21,15 @@ builder.Services.AddSingleton(sp =>
     builder.Configuration.GetSection("Assets").Bind(o);
     return new AssetProxy(o);
 });
+builder.Services.AddHttpClient("splat", c => c.Timeout = TimeSpan.FromSeconds(120));
+builder.Services.AddSingleton(sp =>
+{
+    var o = new SplatOptions();
+    builder.Configuration.GetSection("Splat").Bind(o);
+    return o;
+});
+builder.Services.AddSingleton<SplatPoster>();
+
 builder.Services.AddCors(c => c.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 
 var app = builder.Build();
@@ -166,6 +175,54 @@ app.MapGet("/tex/formats", () => Results.Ok(new
     },
     hosts = "*.secondlife.io, *.lindenlab.com, *.secondlife.com",
 }));
+
+// Posting to Social Splat. The key stays on this server; the phone only sends the media and text.
+app.MapGet("/splat/post", (SplatPoster poster) => Results.Ok(new
+{
+    configured = poster.Configured,
+    key = poster.KeyHint,
+    endpoint = "https://www.socialsplat.online/api/hud/post",
+    max_mb = poster.Options.MaxMb,
+    fields = new[] { "file (required)", "caption (required)", "title", "tags", "music_url" },
+    note = poster.Configured
+        ? "POST multipart to this address with the same fields and you will get the post url back."
+        : "Set Splat__Key on this service (the HUD key from Settings > Account > Second Life HUD), then redeploy.",
+}));
+
+app.MapPost("/splat/post", async (HttpContext ctx, SplatPoster poster) =>
+{
+    if (!poster.Configured)
+        return Results.Json(new { ok = false, error = "This gateway has no Social Splat key yet. Set Splat__Key and redeploy." }, statusCode: 503);
+    if (!ctx.Request.HasFormContentType)
+        return Results.BadRequest(new { ok = false, error = "Send multipart/form-data with a file and a caption." });
+    var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+    var file = form.Files.GetFile("file");
+    if (file == null || file.Length == 0)
+        return Results.BadRequest(new { ok = false, error = "No file uploaded (multipart field \"file\")." });
+    var cap = poster.Options.MaxMb * 1024 * 1024;
+    if (file.Length > cap)
+        return Results.Json(new { ok = false, error = $"That file is {file.Length / (1024 * 1024)} MB. The limit is {poster.Options.MaxMb} MB." }, statusCode: 413);
+    var type = file.ContentType ?? "";
+    if (!type.StartsWith("image/", StringComparison.OrdinalIgnoreCase) && !type.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+        return Results.BadRequest(new { ok = false, error = "Only image or video files can be posted." });
+    var caption = (form["caption"].ToString() ?? "").Trim();
+    if (caption.Length == 0) caption = (form["content"].ToString() ?? "").Trim();
+    if (caption.Length == 0)
+        return Results.BadRequest(new { ok = false, error = "Missing caption." });
+
+    using var ms = new MemoryStream();
+    await file.CopyToAsync(ms, ctx.RequestAborted);
+    var (status, body) = await poster.ForwardAsync(
+        ms.ToArray(), file.FileName, type, caption,
+        form["title"].ToString(), form["tags"].ToString(), form["music_url"].ToString(),
+        ctx.Request.Headers["X-SecondLife-Owner-Key"].ToString(),
+        ctx.Request.Headers["X-SecondLife-Owner-Name"].ToString(),
+        ctx.RequestAborted);
+    ctx.Response.StatusCode = status;
+    ctx.Response.ContentType = "application/json";
+    await ctx.Response.WriteAsync(body, ctx.RequestAborted);
+    return Results.Empty;
+});
 
 _ = Task.Run(async () =>
 {
