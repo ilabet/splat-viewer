@@ -102,3 +102,36 @@ to a paid plan.
 
 The image is small (the .NET 8 runtime plus ImageSharp). 512 MB of memory is enough;
 the texture proxy is the only part that uses real memory, and it caches per request.
+
+## 6. Letting the viewer post to Social Splat
+
+The gateway can post a photo or video to Social Splat for the member whose HUD key it holds.
+The key never leaves the server: the phone posts the media here and the gateway adds the key.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `Splat__Key` | *(none)* | the HUD key from socialsplat.online → Settings → Account → Second Life HUD → **Create HUD key** |
+| `Splat__PostUrl` | `https://www.socialsplat.online/api/hud/post` | where posts go |
+| `Splat__MaxMb` | `10` | upload cap in MB (the site refuses more) |
+| `Splat__Client` | `aelo` | the `X-Splat-Client` label sent to the site |
+
+Add `Splat__Key` under **Variables** and redeploy. Then:
+
+```sh
+curl https://YOUR-DOMAIN/splat/post
+# {"configured":true,"key":"spla****","endpoint":"https://www.socialsplat.online/api/hud/post",...}
+
+curl -X POST https://YOUR-DOMAIN/splat/post \
+  -F "file=@photo.jpg" -F "caption=Sunset on the sim" -F "tags=secondlife,sunset"
+# {"ok":true,"id":"...","url":"/post/..."}
+```
+
+`GET /splat/post` reports what the gateway is set up with and never shows the key.
+`POST /splat/post` takes the same fields as the site's endpoint: `file` (required),
+`caption` (required), `title`, `tags` (comma-separated), `music_url`. The
+`X-SecondLife-Owner-Key` / `-Name` headers are forwarded when the phone sends them, so the
+key locks to that avatar exactly as it does in world.
+
+Errors come straight back from the site: `401` unknown or revoked key, `400` bad file or
+missing caption, `429` too many posts in a minute. A gateway with no key answers `503`
+with what to set.
